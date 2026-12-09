@@ -201,14 +201,15 @@ fun ServicePhotoSlider(
 fun NewCustomerOfferCard(
     offer: OfferEntity,
     isEligible: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 20.dp
 ) {
     if (!offer.isActive) return
 
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = horizontalPadding),
         shape = RoundedCornerShape(20.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
     ) {

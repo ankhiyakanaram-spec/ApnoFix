@@ -60,12 +60,18 @@ interface ApnoFixDao {
     @Query("UPDATE workers SET rating = :rating, reviewCount = :count WHERE id = :workerId")
     suspend fun updateWorkerRatingStats(workerId: Int, rating: Double, count: Int)
 
-    // Offers
+    // Offers (id = 1: Home Services, id = 2: Hair Salon)
     @Query("SELECT * FROM offers WHERE id = 1 LIMIT 1")
     fun observeOffer(): Flow<OfferEntity?>
 
     @Query("SELECT * FROM offers WHERE id = 1 LIMIT 1")
     suspend fun getOfferSync(): OfferEntity?
+
+    @Query("SELECT * FROM offers WHERE id = 2 LIMIT 1")
+    fun observeSalonOffer(): Flow<OfferEntity?>
+
+    @Query("SELECT * FROM offers WHERE id = 2 LIMIT 1")
+    suspend fun getSalonOfferSync(): OfferEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveOffer(offer: OfferEntity)
@@ -98,6 +104,9 @@ interface ApnoFixDao {
 
     @Query("SELECT * FROM salon_workers WHERE id = :id LIMIT 1")
     suspend fun getSalonWorkerById(id: Int): SalonWorkerEntity?
+
+    @Query("SELECT * FROM salon_workers ORDER BY id ASC")
+    suspend fun getAllSalonWorkersSync(): List<SalonWorkerEntity>
 
     @Query("SELECT * FROM salon_workers WHERE UPPER(workerCode) = UPPER(:code) AND passcode = :passcode LIMIT 1")
     suspend fun authenticateSalonWorker(code: String, passcode: String): SalonWorkerEntity?

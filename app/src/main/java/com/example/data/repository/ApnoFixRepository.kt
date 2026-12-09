@@ -33,6 +33,7 @@ class ApnoFixRepository(
     val workersFlow: Flow<List<WorkerEntity>> = dao.observeAllWorkers()
     val reviewsFlow: Flow<List<ReviewEntity>> = dao.observeAllReviews()
     val offerFlow: Flow<OfferEntity?> = dao.observeOffer()
+    val salonOfferFlow: Flow<OfferEntity?> = dao.observeSalonOffer()
     val allBookingsFlow: Flow<List<BookingEntity>> = dao.observeAllBookings()
     val salonWorkersFlow: Flow<List<SalonWorkerEntity>> = dao.observeAllSalonWorkers()
     val salonServicesFlow: Flow<List<SalonServiceItemEntity>> = dao.observeAllSalonServices()
@@ -172,6 +173,20 @@ class ApnoFixRepository(
             )
         }
 
+        if (dao.getSalonOfferSync() == null) {
+            dao.saveOffer(
+                OfferEntity(
+                    id = 2,
+                    title = "Salon Welcome Offer",
+                    subtitle = "Get 20% OFF (up to Rs.50) on your first Hair Salon 20-min slot!",
+                    promoCode = "SALONFIRST20",
+                    discountPercent = 20,
+                    maxDiscountInr = 50,
+                    isActive = true
+                )
+            )
+        }
+
         if (dao.countSalonWorkers() == 0) {
             val defaultSalonId = dao.insertSalonWorker(
                 SalonWorkerEntity(
@@ -299,6 +314,20 @@ class ApnoFixRepository(
                         discountPercent = o.discountPercent,
                         maxDiscountInr = o.maxDiscountInr,
                         isActive = o.isActive == 1
+                    )
+                )
+            }
+
+            res.salonOffer?.let { so ->
+                dao.saveOffer(
+                    OfferEntity(
+                        id = 2,
+                        title = so.title,
+                        subtitle = so.subtitle,
+                        promoCode = so.promoCode,
+                        discountPercent = so.discountPercent,
+                        maxDiscountInr = so.maxDiscountInr,
+                        isActive = so.isActive == 1
                     )
                 )
             }
@@ -626,6 +655,7 @@ class ApnoFixRepository(
                     api.adminSaveOffer(
                         bearer = "Bearer ${session.adminBearerToken}",
                         body = mapOf(
+                            "id" to offer.id,
                             "title" to offer.title,
                             "subtitle" to offer.subtitle,
                             "promo_code" to offer.promoCode,
@@ -642,9 +672,7 @@ class ApnoFixRepository(
     suspend fun claimOrVerifyAdminPin(pin: String, verifiedOwnerPhone: String): Result<Unit> {
         if (!SimPhoneDetector.isOwnerSim(verifiedOwnerPhone)) {
             return Result.failure(
-                IllegalStateException(
-                    "Owner SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} must be present in this mobile to login."
-                )
+                IllegalStateException("Mobile number not registered")
             )
         }
 
@@ -807,7 +835,15 @@ class ApnoFixRepository(
 
         val session = prefs.sessionFlow.first()
         val serviceNames = selectedServices.joinToString(", ") { it.name }
-        val totalPriceInr = selectedServices.sumOf { it.priceInr }
+        val rawTotal = selectedServices.sumOf { it.priceInr }
+        val priorSalonCount = dao.observeAllSalonBookings().first().count {
+            SimPhoneDetector.isSamePhone(it.customerPhone, session.phone) && it.status != BookingStatus.CANCELLED
+        }
+        val salonOffer = dao.getSalonOfferSync()
+        val discountInr = if (priorSalonCount == 0 && salonOffer != null && salonOffer.isActive) {
+            (rawTotal * salonOffer.discountPercent / 100.0).roundToInt().coerceAtMost(salonOffer.maxDiscountInr)
+        } else 0
+        val totalPriceInr = (rawTotal - discountInr).coerceAtLeast(0)
 
         val draft = SalonBookingEntity(
             salonWorkerId = worker.id,
@@ -816,7 +852,9 @@ class ApnoFixRepository(
             customerName = session.name.ifBlank { "Customer" },
             customerPhone = session.phone,
             customerAddress = session.address,
-            serviceNames = serviceNames,
+            serviceNames = if (discountInr > 0 && salonOffer != null) {
+                "$serviceNames (${salonOffer.promoCode} -Rs.$discountInr)"
+            } else serviceNames,
             totalPriceInr = totalPriceInr,
             dateKey = dateKey,
             slotStartMinute = slotStartMinute,
@@ -872,10 +910,25 @@ class ApnoFixRepository(
         return Result.success(saved to banner)
     }
 
-    suspend fun loginSalonWorker(code: String, passcode: String): Result<SalonWorkerEntity> {
-        val worker = dao.authenticateSalonWorker(code.trim(), passcode.trim())
-            ?: return Result.failure(IllegalArgumentException("Galat Salon Worker ID ya Passcode. Owner se apna ID lein."))
-        prefs.saveActiveSalonWorkerId(worker.id)
+    suspend fun loginSalonWorker(
+        passcode: String,
+        verifiedWorkerPhone: String
+    ): Result<SalonWorkerEntity> {
+        val cleanVerifiedPhone = SimPhoneDetector.normalizeIndianPhone(verifiedWorkerPhone)
+        if (SimPhoneDetector.last10Digits(cleanVerifiedPhone).length != 10) {
+            return Result.failure(IllegalStateException("Mobile number not registered"))
+        }
+        val allWorkers = dao.getAllSalonWorkersSync()
+        val phoneMatches = allWorkers.filter {
+            it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(it.phone, cleanVerifiedPhone)
+        }
+        if (phoneMatches.isEmpty()) {
+            return Result.failure(IllegalStateException("Mobile number not registered"))
+        }
+        val worker = phoneMatches.firstOrNull { it.passcode == passcode.trim() }
+            ?: return Result.failure(IllegalArgumentException("Galat Worker PIN. Sahi PIN dalein."))
+
+        prefs.saveActiveSalonWorkerId(worker.id, cleanVerifiedPhone)
         val session = prefs.sessionFlow.first()
         if (session.fcmToken.isNotBlank() && worker.phone.isNotBlank()) {
             HostingerApiService.create(session.hostingerUrl)?.let { api ->
@@ -894,12 +947,13 @@ class ApnoFixRepository(
     }
 
     suspend fun logoutSalonWorker() {
-        prefs.saveActiveSalonWorkerId(-1)
+        prefs.saveActiveSalonWorkerId(-1, "")
     }
 
     suspend fun updateSalonWorkerSelfControl(worker: SalonWorkerEntity) {
         dao.insertSalonWorker(worker)
         val session = prefs.sessionFlow.first()
+        val verifiedPhone = session.activeSalonWorkerPhone.ifBlank { session.phone }
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
             runCatching {
                 api.salonWorkerUpdate(
@@ -907,6 +961,7 @@ class ApnoFixRepository(
                         "id" to worker.id,
                         "worker_code" to worker.workerCode,
                         "passcode" to worker.passcode,
+                        "worker_phone" to verifiedPhone,
                         "availability" to worker.availability.name,
                         "open_start_minute" to worker.openStartMinute,
                         "close_end_minute" to worker.closeEndMinute,
@@ -921,6 +976,7 @@ class ApnoFixRepository(
     suspend fun saveSalonServiceItem(item: SalonServiceItemEntity, worker: SalonWorkerEntity) {
         dao.insertSalonService(item)
         val session = prefs.sessionFlow.first()
+        val verifiedPhone = session.activeSalonWorkerPhone.ifBlank { session.phone }
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
             runCatching {
                 api.salonWorkerUpdate(
@@ -928,6 +984,7 @@ class ApnoFixRepository(
                         "id" to worker.id,
                         "worker_code" to worker.workerCode,
                         "passcode" to worker.passcode,
+                        "worker_phone" to verifiedPhone,
                         "service_id" to item.id,
                         "service_name" to item.name,
                         "service_price_inr" to item.priceInr,
@@ -942,6 +999,7 @@ class ApnoFixRepository(
     suspend fun deleteSalonServiceItem(itemId: Int, worker: SalonWorkerEntity) {
         dao.deleteSalonService(itemId)
         val session = prefs.sessionFlow.first()
+        val verifiedPhone = session.activeSalonWorkerPhone.ifBlank { session.phone }
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
             runCatching {
                 api.salonWorkerUpdate(
@@ -949,6 +1007,7 @@ class ApnoFixRepository(
                         "id" to worker.id,
                         "worker_code" to worker.workerCode,
                         "passcode" to worker.passcode,
+                        "worker_phone" to verifiedPhone,
                         "delete_service_id" to itemId
                     )
                 )
@@ -962,6 +1021,7 @@ class ApnoFixRepository(
             SalonReminderScheduler.cancelReminder(appContext, bookingId)
         }
         val session = prefs.sessionFlow.first()
+        val verifiedPhone = session.activeSalonWorkerPhone.ifBlank { session.phone }
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
             runCatching {
                 api.salonWorkerBookingStatus(
@@ -969,7 +1029,33 @@ class ApnoFixRepository(
                         "booking_id" to bookingId,
                         "status" to status.name,
                         "worker_code" to (worker?.workerCode ?: ""),
-                        "passcode" to (worker?.passcode ?: "")
+                        "passcode" to (worker?.passcode ?: ""),
+                        "worker_phone" to verifiedPhone
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun saveSalonOfferByWorker(offer: OfferEntity, worker: SalonWorkerEntity) {
+        val salonOffer = offer.copy(id = 2)
+        dao.saveOffer(salonOffer)
+        val session = prefs.sessionFlow.first()
+        val verifiedPhone = session.activeSalonWorkerPhone.ifBlank { session.phone }
+        HostingerApiService.create(session.hostingerUrl)?.let { api ->
+            runCatching {
+                api.salonWorkerUpdate(
+                    mapOf(
+                        "id" to worker.id,
+                        "worker_code" to worker.workerCode,
+                        "passcode" to worker.passcode,
+                        "worker_phone" to verifiedPhone,
+                        "salon_offer_title" to salonOffer.title,
+                        "salon_offer_subtitle" to salonOffer.subtitle,
+                        "salon_offer_promo_code" to salonOffer.promoCode,
+                        "salon_offer_discount_percent" to salonOffer.discountPercent,
+                        "salon_offer_max_discount_inr" to salonOffer.maxDiscountInr,
+                        "salon_offer_is_active" to salonOffer.isActive
                     )
                 )
             }

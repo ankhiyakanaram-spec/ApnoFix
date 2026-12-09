@@ -120,6 +120,7 @@ data class BootstrapResponse(
     val workers: List<RemoteWorkerDto> = emptyList(),
     val reviews: List<RemoteReviewDto> = emptyList(),
     val offer: RemoteOfferDto? = null,
+    @Json(name = "salon_offer") val salonOffer: RemoteOfferDto? = null,
     val bookings: List<RemoteBookingDto> = emptyList(),
     @Json(name = "salon_workers") val salonWorkers: List<RemoteSalonWorkerDto> = emptyList(),
     @Json(name = "salon_services") val salonServices: List<RemoteSalonServiceDto> = emptyList(),

@@ -35,6 +35,7 @@ data class ApnoFixUiState(
     val workers: List<WorkerEntity> = emptyList(),
     val reviews: List<ReviewEntity> = emptyList(),
     val offer: OfferEntity? = null,
+    val salonOffer: OfferEntity? = null,
     val allBookings: List<BookingEntity> = emptyList(),
     val salonWorkers: List<SalonWorkerEntity> = emptyList(),
     val salonServices: List<SalonServiceItemEntity> = emptyList(),
@@ -57,7 +58,14 @@ data class ApnoFixUiState(
 
     val loggedInSalonWorker: SalonWorkerEntity?
         get() = if (session.activeSalonWorkerId <= 0) null
-        else salonWorkers.firstOrNull { it.id == session.activeSalonWorkerId }
+        else salonWorkers.firstOrNull {
+            it.id == session.activeSalonWorkerId &&
+                it.phone.isNotBlank() &&
+                SimPhoneDetector.isSamePhone(
+                    session.activeSalonWorkerPhone.ifBlank { session.phone },
+                    it.phone
+                )
+        }
 
     val matchedTechnicianWorker: WorkerEntity?
         get() = if (session.phone.isBlank()) null
@@ -70,6 +78,9 @@ data class ApnoFixUiState(
 
     val isEligibleForNewCustomerOffer: Boolean
         get() = customerBookings.none { it.status != BookingStatus.CANCELLED }
+
+    val isEligibleForSalonOffer: Boolean
+        get() = customerSalonBookings.none { it.status != BookingStatus.CANCELLED }
 
     val filteredWorkers: List<WorkerEntity>
         get() = workers.filter { w ->
@@ -121,9 +132,10 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
     private val salonState = combine(
         repository.salonWorkersFlow,
         repository.salonServicesFlow,
-        repository.salonBookingsFlow
-    ) { sw, ss, sb ->
-        SalonTriple(sw, ss, sb)
+        repository.salonBookingsFlow,
+        repository.salonOfferFlow
+    ) { sw, ss, sb, so ->
+        SalonQuad(sw, ss, sb, so)
     }
 
     private val coreDataState = combine(
@@ -147,6 +159,7 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
             workers = core.workers,
             reviews = core.reviews,
             offer = core.offer,
+            salonOffer = salon.offer,
             allBookings = core.bookings,
             salonWorkers = salon.workers,
             salonServices = salon.services,
@@ -310,7 +323,14 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
     fun saveOffer(offer: OfferEntity) {
         viewModelScope.launch {
             repository.saveOffer(offer)
-            statusMessage.value = "New Customer Offer updated"
+            statusMessage.value = if (offer.id == 2) "Salon Welcome Offer updated" else "New Customer Offer updated"
+        }
+    }
+
+    fun saveSalonOfferByWorker(offer: OfferEntity, worker: SalonWorkerEntity) {
+        viewModelScope.launch {
+            repository.saveSalonOfferByWorker(offer, worker)
+            statusMessage.value = "Salon Welcome Offer updated!"
         }
     }
 
@@ -364,13 +384,13 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun loginSalonWorker(code: String, passcode: String) {
+    fun loginSalonWorker(passcode: String, verifiedWorkerPhone: String) {
         viewModelScope.launch {
-            val res = repository.loginSalonWorker(code, passcode)
+            val res = repository.loginSalonWorker(passcode, verifiedWorkerPhone)
             res.onSuccess { w ->
-                statusMessage.value = "Salon Worker Desk unlocked: ${w.barberName} (${w.workerCode})"
+                statusMessage.value = "Salon Worker Desk unlocked: ${w.barberName}"
             }.onFailure { err ->
-                statusMessage.value = err.message ?: "Invalid Salon Worker credentials"
+                statusMessage.value = err.message ?: "Mobile number not registered"
             }
         }
     }
@@ -490,10 +510,11 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         val isBusy: Boolean
     )
 
-    private data class SalonTriple(
+    private data class SalonQuad(
         val workers: List<SalonWorkerEntity>,
         val services: List<SalonServiceItemEntity>,
-        val bookings: List<SalonBookingEntity>
+        val bookings: List<SalonBookingEntity>,
+        val offer: OfferEntity?
     )
 
     private data class CoreDataQuint(

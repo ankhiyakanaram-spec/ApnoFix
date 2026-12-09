@@ -146,5 +146,7 @@ CREATE TABLE IF NOT EXISTS fcm_tokens (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 INSERT INTO offers (id, title, subtitle, promo_code, discount_percent, max_discount_inr, is_active)
-VALUES (1, 'New Customer Welcome Offer', 'Get 20% OFF (up to Rs.100) on your first Electric or Plumbing visit!', 'APNOFIRST20', 20, 100, 1)
+VALUES
+    (1, 'New Customer Welcome Offer', 'Get 20% OFF (up to Rs.100) on your first Electric or Plumbing visit!', 'APNOFIRST20', 20, 100, 1),
+    (2, 'Salon Welcome Offer', 'Get 20% OFF (up to Rs.50) on your first Hair Salon 20-min slot!', 'SALONFIRST20', 20, 50, 1)
 ON DUPLICATE KEY UPDATE id = id;

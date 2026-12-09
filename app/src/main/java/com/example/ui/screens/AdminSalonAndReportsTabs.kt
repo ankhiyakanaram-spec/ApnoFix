@@ -106,7 +106,7 @@ fun AdminSalonWorkersTab(
             Icon(Icons.Filled.ContentCut, contentDescription = null, tint = ApnoCobalt, modifier = Modifier.size(48.dp))
             Spacer(modifier = Modifier.height(10.dp))
             Text("No Salon Workers yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("Tap + button to create a Salon Worker ID & Passcode.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Tap + button to register a Salon Worker Mobile Number & PIN.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return
     }
@@ -118,7 +118,7 @@ fun AdminSalonWorkersTab(
         item {
             Surface(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "Only Owner can add/remove Salon Workers. Workers log in via Salon -> Worker ID to manage their own prices, slots & timing.",
+                    text = "Only Owner can add/remove Salon Workers. Workers log in via Salon -> Worker Login using their registered mobile number & PIN.",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(12.dp)
                 )
@@ -171,6 +171,7 @@ fun SalonWorkerEditorDialog(
     var villageArea by remember { mutableStateOf(initial?.villageArea ?: "Nokhra") }
     var phone by remember { mutableStateOf(initial?.phone ?: "") }
     var slotMins by remember { mutableStateOf((initial?.slotDurationMinutes ?: 20).toString()) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -181,31 +182,49 @@ fun SalonWorkerEditorDialog(
                 OutlinedTextField(value = passcode, onValueChange = { passcode = it }, label = { Text("Worker Passcode / PIN") }, singleLine = true)
                 OutlinedTextField(value = shopName, onValueChange = { shopName = it }, label = { Text("Salon Shop Name") }, singleLine = true)
                 OutlinedTextField(value = barberName, onValueChange = { barberName = it }, label = { Text("Barber / Stylist Name") }, singleLine = true)
-                OutlinedTextField(value = phone, onValueChange = { phone = it.filter { ch -> ch.isDigit() } }, label = { Text("Worker Mobile Number") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true)
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it.filter { ch -> ch.isDigit() }; validationError = null },
+                    label = { Text("Registered Mobile (10 digits - SIM Lock)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true
+                )
                 OutlinedTextField(value = villageArea, onValueChange = { villageArea = it }, label = { Text("Village / Market Area") }, singleLine = true)
                 OutlinedTextField(value = slotMins, onValueChange = { slotMins = it.filter { ch -> ch.isDigit() } }, label = { Text("Slot Duration (Min, e.g. 20)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                validationError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    if (workerCode.trim().isNotEmpty() && barberName.trim().isNotEmpty()) {
-                        onSave(
-                            SalonWorkerEntity(
-                                id = initial?.id ?: 0,
-                                workerCode = workerCode.trim(),
-                                passcode = passcode.trim().ifBlank { "1234" },
-                                shopName = shopName.trim().ifBlank { "ApnoFix Hair Salon" },
-                                barberName = barberName.trim(),
-                                villageArea = villageArea.trim(),
-                                phone = phone.trim(),
-                                availability = initial?.availability ?: WorkerAvailability.AVAILABLE,
-                                openStartMinute = initial?.openStartMinute ?: 480,
-                                closeEndMinute = initial?.closeEndMinute ?: 1200,
-                                slotDurationMinutes = (slotMins.toIntOrNull() ?: 20).coerceIn(10, 60),
-                                blockedSlotKeys = initial?.blockedSlotKeys ?: ""
+                    val cleanDigits = phone.filter { ch -> ch.isDigit() }.takeLast(10)
+                    when {
+                        workerCode.trim().isEmpty() || barberName.trim().isEmpty() -> {
+                            validationError = "Worker ID aur Name zaroori hai."
+                        }
+                        cleanDigits.length != 10 -> {
+                            validationError = "Worker login SIM lock ke liye 10-digit mobile number zaroori hai."
+                        }
+                        else -> {
+                            onSave(
+                                SalonWorkerEntity(
+                                    id = initial?.id ?: 0,
+                                    workerCode = workerCode.trim(),
+                                    passcode = passcode.trim().ifBlank { "1234" },
+                                    shopName = shopName.trim().ifBlank { "ApnoFix Hair Salon" },
+                                    barberName = barberName.trim(),
+                                    villageArea = villageArea.trim(),
+                                    phone = cleanDigits,
+                                    availability = initial?.availability ?: WorkerAvailability.AVAILABLE,
+                                    openStartMinute = initial?.openStartMinute ?: 480,
+                                    closeEndMinute = initial?.closeEndMinute ?: 1200,
+                                    slotDurationMinutes = (slotMins.toIntOrNull() ?: 20).coerceIn(10, 60),
+                                    blockedSlotKeys = initial?.blockedSlotKeys ?: ""
+                                )
                             )
-                        )
+                        }
                     }
                 }
             ) { Text("Save Salon Worker") }

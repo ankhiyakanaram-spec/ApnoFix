@@ -22,7 +22,8 @@ data class UserSession(
     val adminPinHash: String = "",
     val adminBearerToken: String = "",
     val fcmToken: String = "",
-    val activeSalonWorkerId: Int = -1
+    val activeSalonWorkerId: Int = -1,
+    val activeSalonWorkerPhone: String = ""
 ) {
     val isAdminPinClaimed: Boolean get() = adminPinHash.isNotBlank()
 }
@@ -40,6 +41,7 @@ class SessionPreferences(private val context: Context) {
         val ADMIN_BEARER_TOKEN = stringPreferencesKey("admin_bearer_token")
         val FCM_TOKEN = stringPreferencesKey("fcm_token")
         val ACTIVE_SALON_WORKER_ID = intPreferencesKey("active_salon_worker_id")
+        val ACTIVE_SALON_WORKER_PHONE = stringPreferencesKey("active_salon_worker_phone")
     }
 
     val sessionFlow: Flow<UserSession> = context.dataStore.data.map { prefs ->
@@ -53,7 +55,8 @@ class SessionPreferences(private val context: Context) {
             adminPinHash = prefs[Keys.ADMIN_PIN_HASH] ?: "",
             adminBearerToken = prefs[Keys.ADMIN_BEARER_TOKEN] ?: "",
             fcmToken = prefs[Keys.FCM_TOKEN] ?: "",
-            activeSalonWorkerId = prefs[Keys.ACTIVE_SALON_WORKER_ID] ?: -1
+            activeSalonWorkerId = prefs[Keys.ACTIVE_SALON_WORKER_ID] ?: -1,
+            activeSalonWorkerPhone = prefs[Keys.ACTIVE_SALON_WORKER_PHONE] ?: ""
         )
     }
 
@@ -75,6 +78,8 @@ class SessionPreferences(private val context: Context) {
     suspend fun logoutCustomer() {
         context.dataStore.edit { prefs ->
             prefs[Keys.IS_LOGGED_IN] = false
+            prefs[Keys.ACTIVE_SALON_WORKER_ID] = -1
+            prefs[Keys.ACTIVE_SALON_WORKER_PHONE] = ""
         }
     }
 
@@ -103,9 +108,10 @@ class SessionPreferences(private val context: Context) {
         }
     }
 
-    suspend fun saveActiveSalonWorkerId(workerId: Int) {
+    suspend fun saveActiveSalonWorkerId(workerId: Int, verifiedPhone: String = "") {
         context.dataStore.edit { prefs ->
             prefs[Keys.ACTIVE_SALON_WORKER_ID] = workerId
+            prefs[Keys.ACTIVE_SALON_WORKER_PHONE] = verifiedPhone.trim()
         }
     }
 

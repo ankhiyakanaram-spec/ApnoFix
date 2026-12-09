@@ -93,6 +93,10 @@ function ensureSalonSchema(PDO $pdo): void {
             } catch (Throwable $ignored) {
             }
         }
+        $pdo->exec("
+            INSERT IGNORE INTO offers (id, title, subtitle, promo_code, discount_percent, max_discount_inr, is_active)
+            VALUES (2, 'Salon Welcome Offer', 'Get 20% OFF (up to Rs.50) on your first Hair Salon 20-min slot!', 'SALONFIRST20', 20, 50, 1)
+        ");
     } catch (Throwable $ignored) {
     }
 }
@@ -114,6 +118,7 @@ try {
             $workers = $pdo->query('SELECT * FROM workers ORDER BY FIELD(availability, "AVAILABLE", "BUSY", "OFFLINE"), rating DESC, id ASC')->fetchAll();
             $reviews = $pdo->query('SELECT * FROM reviews ORDER BY created_at DESC LIMIT 100')->fetchAll();
             $offer = $pdo->query('SELECT * FROM offers WHERE id = 1 LIMIT 1')->fetch();
+            $salonOffer = $pdo->query('SELECT * FROM offers WHERE id = 2 LIMIT 1')->fetch();
 
             $bookings = [];
             if ($phone10 !== '') {
@@ -135,6 +140,7 @@ try {
                 'workers' => $workers,
                 'reviews' => $reviews,
                 'offer' => $offer ?: null,
+                'salon_offer' => $salonOffer ?: null,
                 'bookings' => $bookings,
                 'salon_workers' => $salonWorkers,
                 'salon_services' => $salonServices,
@@ -245,7 +251,7 @@ try {
             $pin = trim((string) ($body['pin'] ?? ''));
             $ownerPhone10 = normalizePhone10((string) ($body['owner_phone'] ?? ''));
             if ($ownerPhone10 !== OWNER_REQUIRED_SIM_LAST10) {
-                sendJson(['ok' => false, 'error' => 'Owner SIM 6367163229 is required on mobile to login'], 403);
+                sendJson(['ok' => false, 'error' => 'Mobile number not registered'], 403);
             }
             if (strlen($pin) < 4) {
                 sendJson(['ok' => false, 'error' => 'PIN must be at least 4 characters'], 400);
@@ -444,19 +450,21 @@ try {
         case 'admin_save_offer':
             requireAdminAuth($pdo);
             $body = getJsonBody();
+            $offerId = in_array((int) ($body['id'] ?? 1), [1, 2], true) ? (int) $body['id'] : 1;
             $title = trim((string) ($body['title'] ?? ''));
             $subtitle = trim((string) ($body['subtitle'] ?? ''));
-            $promoCode = strtoupper(trim((string) ($body['promo_code'] ?? 'APNOFIRST20')));
+            $defaultPromo = $offerId === 2 ? 'SALONFIRST20' : 'APNOFIRST20';
+            $promoCode = strtoupper(trim((string) ($body['promo_code'] ?? $defaultPromo)));
             $discountPercent = max(0, min(90, (int) ($body['discount_percent'] ?? 20)));
-            $maxDiscountInr = max(0, (int) ($body['max_discount_inr'] ?? 100));
+            $maxDiscountInr = max(0, (int) ($body['max_discount_inr'] ?? ($offerId === 2 ? 50 : 100)));
             $isActive = !empty($body['is_active']) ? 1 : 0;
 
             $stmt = $pdo->prepare(
                 'INSERT INTO offers (id, title, subtitle, promo_code, discount_percent, max_discount_inr, is_active)
-                 VALUES (1, ?, ?, ?, ?, ?, ?)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE title=VALUES(title), subtitle=VALUES(subtitle), promo_code=VALUES(promo_code), discount_percent=VALUES(discount_percent), max_discount_inr=VALUES(max_discount_inr), is_active=VALUES(is_active)'
             );
-            $stmt->execute([$title, $subtitle, $promoCode, $discountPercent, $maxDiscountInr, $isActive]);
+            $stmt->execute([$offerId, $title, $subtitle, $promoCode, $discountPercent, $maxDiscountInr, $isActive]);
             sendJson(['ok' => true]);
             break;
 
@@ -546,12 +554,25 @@ try {
             $body = getJsonBody();
             $workerCode = strtoupper(trim((string) ($body['worker_code'] ?? '')));
             $passcode = trim((string) ($body['passcode'] ?? ''));
+            $workerPhone10 = normalizePhone10((string) ($body['worker_phone'] ?? ''));
 
-            $wStmt = $pdo->prepare('SELECT * FROM salon_workers WHERE UPPER(worker_code) = ? AND passcode = ? LIMIT 1');
-            $wStmt->execute([$workerCode, $passcode]);
+            if ($workerPhone10 === '') {
+                sendJson(['ok' => false, 'error' => 'Mobile number not registered'], 403);
+            }
+            if ($workerCode !== '') {
+                $wStmt = $pdo->prepare('SELECT * FROM salon_workers WHERE UPPER(worker_code) = ? AND passcode = ? LIMIT 1');
+                $wStmt->execute([$workerCode, $passcode]);
+            } else {
+                $wStmt = $pdo->prepare('SELECT * FROM salon_workers WHERE RIGHT(REPLACE(REPLACE(phone, " ", ""), "-", ""), 10) = ? AND passcode = ? LIMIT 1');
+                $wStmt->execute([$workerPhone10, $passcode]);
+            }
             $sw = $wStmt->fetch();
             if (!$sw) {
-                sendJson(['ok' => false, 'error' => 'Invalid Salon Worker ID or passcode'], 403);
+                sendJson(['ok' => false, 'error' => 'Mobile number not registered or wrong PIN'], 403);
+            }
+            $registeredPhone10 = normalizePhone10((string) ($sw['phone'] ?? ''));
+            if ($registeredPhone10 === '' || $workerPhone10 !== $registeredPhone10) {
+                sendJson(['ok' => false, 'error' => 'Mobile number not registered'], 403);
             }
             $swId = (int) $sw['id'];
 
@@ -594,6 +615,21 @@ try {
                 $dStmt->execute([$delId, $swId]);
             }
 
+            if (isset($body['salon_offer_title'])) {
+                $oTitle = trim((string) ($body['salon_offer_title'] ?? 'Salon Welcome Offer'));
+                $oSubtitle = trim((string) ($body['salon_offer_subtitle'] ?? ''));
+                $oPromo = strtoupper(trim((string) ($body['salon_offer_promo_code'] ?? 'SALONFIRST20')));
+                $oPct = max(0, min(90, (int) ($body['salon_offer_discount_percent'] ?? 20)));
+                $oMax = max(0, (int) ($body['salon_offer_max_discount_inr'] ?? 50));
+                $oActive = !empty($body['salon_offer_is_active']) ? 1 : 0;
+                $oStmt = $pdo->prepare(
+                    'INSERT INTO offers (id, title, subtitle, promo_code, discount_percent, max_discount_inr, is_active)
+                     VALUES (2, ?, ?, ?, ?, ?, ?)
+                     ON DUPLICATE KEY UPDATE title=VALUES(title), subtitle=VALUES(subtitle), promo_code=VALUES(promo_code), discount_percent=VALUES(discount_percent), max_discount_inr=VALUES(max_discount_inr), is_active=VALUES(is_active)'
+                );
+                $oStmt->execute([$oTitle, $oSubtitle, $oPromo, $oPct, $oMax, $oActive]);
+            }
+
             sendJson(['ok' => true]);
             break;
 
@@ -606,11 +642,25 @@ try {
             }
             $workerCode = strtoupper(trim((string) ($body['worker_code'] ?? '')));
             $passcode = trim((string) ($body['passcode'] ?? ''));
+            $workerPhone10 = normalizePhone10((string) ($body['worker_phone'] ?? ''));
             if ($status !== 'CANCELLED') {
-                $wStmt = $pdo->prepare('SELECT id FROM salon_workers WHERE UPPER(worker_code) = ? AND passcode = ? LIMIT 1');
-                $wStmt->execute([$workerCode, $passcode]);
-                if (!$wStmt->fetch()) {
-                    sendJson(['ok' => false, 'error' => 'Salon Worker authorization required'], 403);
+                if ($workerPhone10 === '') {
+                    sendJson(['ok' => false, 'error' => 'Mobile number not registered'], 403);
+                }
+                if ($workerCode !== '') {
+                    $wStmt = $pdo->prepare('SELECT id, phone FROM salon_workers WHERE UPPER(worker_code) = ? AND passcode = ? LIMIT 1');
+                    $wStmt->execute([$workerCode, $passcode]);
+                } else {
+                    $wStmt = $pdo->prepare('SELECT id, phone FROM salon_workers WHERE RIGHT(REPLACE(REPLACE(phone, " ", ""), "-", ""), 10) = ? AND passcode = ? LIMIT 1');
+                    $wStmt->execute([$workerPhone10, $passcode]);
+                }
+                $swRow = $wStmt->fetch();
+                if (!$swRow) {
+                    sendJson(['ok' => false, 'error' => 'Mobile number not registered'], 403);
+                }
+                $reg10 = normalizePhone10((string) ($swRow['phone'] ?? ''));
+                if ($reg10 === '' || $workerPhone10 !== $reg10) {
+                    sendJson(['ok' => false, 'error' => 'Mobile number not registered'], 403);
                 }
             }
             $upd = $pdo->prepare('UPDATE salon_bookings SET status = ? WHERE id = ?');

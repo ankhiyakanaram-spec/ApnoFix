@@ -1,9 +1,5 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.app.Activity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -34,6 +30,7 @@ import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -89,7 +86,6 @@ import com.example.ui.theme.ApnoCobalt
 import com.example.ui.theme.ApnoCobaltDark
 import com.example.ui.theme.StatusAvailable
 import com.example.ui.theme.StatusAvailableBg
-import com.google.android.gms.auth.api.identity.Identity
 
 @Composable
 fun AdminDashboardScreen(
@@ -243,6 +239,7 @@ fun AdminDashboardScreen(
                 )
                 5 -> AdminOfferAndHostingerTab(
                     offer = uiState.offer,
+                    salonOffer = uiState.salonOffer,
                     currentHostingerUrl = uiState.session.hostingerUrl,
                     onSaveOffer = onSaveOffer,
                     onSaveHostingerUrl = onSaveHostingerUrl
@@ -289,112 +286,15 @@ private fun AdminPinGate(
     onBack: () -> Unit,
     onSubmitPin: (pin: String, verifiedOwnerPhone: String) -> Unit
 ) {
-    val context = LocalContext.current
-    val activity = context as? Activity
-
     var pin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
-    var verifiedOwnerPhone by remember { mutableStateOf("") }
-    var simStatusMessage by remember { mutableStateOf("Checking device SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10}...") }
     var error by remember { mutableStateOf<String?>(null) }
 
-    val isOwnerSimVerified = SimPhoneDetector.isOwnerSim(verifiedOwnerPhone)
-
-    fun evaluateSimNumber(detectedRaw: String?, sourceLabel: String) {
-        val clean = SimPhoneDetector.normalizeIndianPhone(detectedRaw)
-        if (SimPhoneDetector.isOwnerSim(clean)) {
-            verifiedOwnerPhone = clean
-            simStatusMessage = "Owner SIM Verified ($clean via $sourceLabel)"
-            error = null
-        } else if (clean.isNotBlank()) {
-            error = "Detected SIM $clean does not match Owner SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10}."
-            simStatusMessage = "Owner SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} not selected."
-        }
+    val autoPhone = remember(currentSessionPhone) {
+        SimPhoneDetector.normalizeIndianPhone(currentSessionPhone).ifBlank { currentSessionPhone.trim() }
     }
-
-    val ownerPhoneHintLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            try {
-                val picked = Identity.getSignInClient(context).getPhoneNumberFromIntent(result.data)
-                evaluateSimNumber(picked, "SIM Picker")
-                return@rememberLauncherForActivityResult
-            } catch (_: Exception) {
-            }
-        }
-        val subs = SimPhoneDetector.readActiveSimNumbers(context)
-        val matched = subs.firstOrNull { SimPhoneDetector.isOwnerSim(it.number) }
-        if (matched != null) {
-            evaluateSimNumber(matched.number, matched.carrierLabel)
-        } else {
-            error = "Owner SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} must be inserted in this mobile."
-        }
-    }
-
-    val readPhonePermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            val subs = SimPhoneDetector.readActiveSimNumbers(context)
-            val matched = subs.firstOrNull { SimPhoneDetector.isOwnerSim(it.number) }
-            if (matched != null) {
-                evaluateSimNumber(matched.number, matched.carrierLabel)
-                return@rememberLauncherForActivityResult
-            }
-        }
-        if (activity != null) {
-            SimPhoneDetector.requestGooglePhoneNumberHint(
-                activity = activity,
-                onIntentReady = { ownerPhoneHintLauncher.launch(it) },
-                onUnavailable = {
-                    error = "Insert SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} to verify Owner access."
-                }
-            )
-        }
-    }
-
-    fun triggerOwnerSimVerification() {
-        if (SimPhoneDetector.isOwnerSim(currentSessionPhone)) {
-            evaluateSimNumber(currentSessionPhone, "Active Login SIM")
-            return
-        }
-        val subs = SimPhoneDetector.readActiveSimNumbers(context)
-        val matched = subs.firstOrNull { SimPhoneDetector.isOwnerSim(it.number) }
-        if (matched != null) {
-            evaluateSimNumber(matched.number, matched.carrierLabel)
-            return
-        }
-        if (activity != null) {
-            simStatusMessage = "Select Owner SIM (${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10})..."
-            SimPhoneDetector.requestGooglePhoneNumberHint(
-                activity = activity,
-                onIntentReady = { ownerPhoneHintLauncher.launch(it) },
-                onUnavailable = {
-                    if (!SimPhoneDetector.hasReadPhoneNumbersPermission(context)) {
-                        readPhonePermLauncher.launch(Manifest.permission.READ_PHONE_NUMBERS)
-                    } else {
-                        error = "Owner SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} not detected on device."
-                    }
-                }
-            )
-        } else {
-            error = "Owner SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} required on mobile device."
-        }
-    }
-
-    LaunchedEffect(currentSessionPhone) {
-        if (SimPhoneDetector.isOwnerSim(currentSessionPhone)) {
-            evaluateSimNumber(currentSessionPhone, "Active Login SIM")
-        } else {
-            val subs = SimPhoneDetector.readActiveSimNumbers(context)
-            val matched = subs.firstOrNull { SimPhoneDetector.isOwnerSim(it.number) }
-            if (matched != null) {
-                evaluateSimNumber(matched.number, matched.carrierLabel)
-            } else {
-                simStatusMessage = "SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} required in mobile for Owner Login"
-            }
-        }
+    val isOwnerRegistered = remember(autoPhone) {
+        SimPhoneDetector.isOwnerSim(autoPhone)
     }
 
     Column(
@@ -430,20 +330,20 @@ private fun AdminPinGate(
         }
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = if (isClaimed) "Owner Dashboard Locked" else "First-Time Owner Setup",
+            text = if (isClaimed) "Owner Dashboard Login" else "First-Time Owner Setup",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Only mobile with active Owner SIM (${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10}) can unlock this dashboard.",
+            text = "Only registered Owner mobile number with PIN can unlock this dashboard.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(16.dp))
 
         Surface(
-            color = if (isOwnerSimVerified) StatusAvailableBg else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            color = if (isOwnerRegistered) StatusAvailableBg else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -452,23 +352,27 @@ private fun AdminPinGate(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = if (isOwnerSimVerified) Icons.Filled.VerifiedUser else Icons.Filled.SimCard,
-                    contentDescription = "Owner SIM Status",
-                    tint = if (isOwnerSimVerified) StatusAvailable else ApnoCobalt,
+                    imageVector = if (isOwnerRegistered) Icons.Filled.VerifiedUser else Icons.Filled.SimCard,
+                    contentDescription = "Owner Mobile Status",
+                    tint = if (isOwnerRegistered) StatusAvailable else MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(22.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = simStatusMessage,
+                    text = if (isOwnerRegistered) {
+                        "Owner Mobile Registered ($autoPhone)"
+                    } else {
+                        "Mobile number not registered"
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isOwnerSimVerified) StatusAvailable else ApnoCobaltDark,
+                    color = if (isOwnerRegistered) StatusAvailable else MaterialTheme.colorScheme.error,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                if (isOwnerSimVerified) {
+                if (isOwnerRegistered) {
                     Icon(
                         imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = "SIM Verified",
+                        contentDescription = "Mobile Registered",
                         tint = StatusAvailable,
                         modifier = Modifier.size(18.dp)
                     )
@@ -476,28 +380,31 @@ private fun AdminPinGate(
             }
         }
 
-        if (!isOwnerSimVerified) {
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = { triggerOwnerSimVerification() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("verify_owner_sim_button"),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Filled.SimCard, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Verify Owner SIM (${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10})")
-            }
-        }
+        Spacer(modifier = Modifier.height(14.dp))
 
-        Spacer(modifier = Modifier.height(16.dp))
+        OutlinedTextField(
+            value = autoPhone.ifBlank { "Not available" },
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("Mobile Number (Auto-Fetched)") },
+            leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) },
+            trailingIcon = {
+                if (isOwnerRegistered) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = "Registered", tint = StatusAvailable)
+                }
+            },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("admin_autofilled_phone")
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         OutlinedTextField(
             value = pin,
             onValueChange = { pin = it; error = null },
-            enabled = isOwnerSimVerified,
+            enabled = isOwnerRegistered,
             label = { Text(if (isClaimed) "Owner PIN" else "Choose Owner PIN") },
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -512,7 +419,7 @@ private fun AdminPinGate(
             OutlinedTextField(
                 value = confirmPin,
                 onValueChange = { confirmPin = it; error = null },
-                enabled = isOwnerSimVerified,
+                enabled = isOwnerRegistered,
                 label = { Text("Confirm Owner PIN") },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -521,24 +428,25 @@ private fun AdminPinGate(
             )
         }
 
-        error?.let {
+        val visibleError = if (!isOwnerRegistered) "Mobile number not registered" else error
+        visibleError?.let {
             Spacer(modifier = Modifier.height(8.dp))
-            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
         }
 
         Spacer(modifier = Modifier.height(16.dp))
         Button(
             onClick = {
                 when {
-                    !isOwnerSimVerified -> {
-                        error = "First verify Owner SIM (${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10}) in this phone."
-                        triggerOwnerSimVerification()
+                    !isOwnerRegistered -> {
+                        error = "Mobile number not registered"
                     }
                     pin.trim().length < 4 -> error = "PIN must be at least 4 digits"
                     !isClaimed && pin != confirmPin -> error = "PINs do not match"
-                    else -> onSubmitPin(pin.trim(), verifiedOwnerPhone)
+                    else -> onSubmitPin(pin.trim(), autoPhone)
                 }
             },
+            enabled = isOwnerRegistered,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp)
@@ -758,6 +666,7 @@ private fun AdminReviewsTab(
 @Composable
 private fun AdminOfferAndHostingerTab(
     offer: OfferEntity?,
+    salonOffer: OfferEntity?,
     currentHostingerUrl: String,
     onSaveOffer: (OfferEntity) -> Unit,
     onSaveHostingerUrl: (String) -> Unit
@@ -768,6 +677,14 @@ private fun AdminOfferAndHostingerTab(
     var percent by remember(offer) { mutableStateOf((offer?.discountPercent ?: 20).toString()) }
     var maxDiscount by remember(offer) { mutableStateOf((offer?.maxDiscountInr ?: 100).toString()) }
     var isActive by remember(offer) { mutableStateOf(offer?.isActive ?: true) }
+
+    var sTitle by remember(salonOffer) { mutableStateOf(salonOffer?.title ?: "Salon Welcome Offer") }
+    var sSubtitle by remember(salonOffer) { mutableStateOf(salonOffer?.subtitle ?: "Get 20% OFF (up to Rs.50) on your first Hair Salon 20-min slot!") }
+    var sPromoCode by remember(salonOffer) { mutableStateOf(salonOffer?.promoCode ?: "SALONFIRST20") }
+    var sPercent by remember(salonOffer) { mutableStateOf((salonOffer?.discountPercent ?: 20).toString()) }
+    var sMaxDiscount by remember(salonOffer) { mutableStateOf((salonOffer?.maxDiscountInr ?: 50).toString()) }
+    var sIsActive by remember(salonOffer) { mutableStateOf(salonOffer?.isActive ?: true) }
+
     var hostingerUrl by remember(currentHostingerUrl) { mutableStateOf(currentHostingerUrl) }
 
     Column(
@@ -808,6 +725,41 @@ private fun AdminOfferAndHostingerTab(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Save New Customer Offer")
+                }
+            }
+        }
+
+        Card(shape = RoundedCornerShape(18.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Salon Welcome Offer Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Salon Welcome Offer Active")
+                    Switch(checked = sIsActive, onCheckedChange = { sIsActive = it })
+                }
+                OutlinedTextField(value = sTitle, onValueChange = { sTitle = it }, label = { Text("Salon Offer Title") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = sSubtitle, onValueChange = { sSubtitle = it }, label = { Text("Salon Offer Subtitle") }, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = sPromoCode, onValueChange = { sPromoCode = it.uppercase() }, label = { Text("Code") }, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = sPercent, onValueChange = { sPercent = it.filter { ch -> ch.isDigit() } }, label = { Text("% Off") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(0.7f))
+                    OutlinedTextField(value = sMaxDiscount, onValueChange = { sMaxDiscount = it.filter { ch -> ch.isDigit() } }, label = { Text("Max Rs") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(0.8f))
+                }
+                Button(
+                    onClick = {
+                        onSaveOffer(
+                            OfferEntity(
+                                id = 2,
+                                title = sTitle.trim(),
+                                subtitle = sSubtitle.trim(),
+                                promoCode = sPromoCode.trim(),
+                                discountPercent = sPercent.toIntOrNull() ?: 20,
+                                maxDiscountInr = sMaxDiscount.toIntOrNull() ?: 50,
+                                isActive = sIsActive
+                            )
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("admin_save_salon_offer_button")
+                ) {
+                    Text("Save Salon Welcome Offer")
                 }
             }
         }

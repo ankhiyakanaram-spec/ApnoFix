@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccessAlarm
@@ -34,8 +36,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,6 +59,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,14 +80,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.BookingStatus
+import com.example.data.local.OfferEntity
 import com.example.data.local.SalonBookingEntity
 import com.example.data.local.SalonServiceItemEntity
 import com.example.data.local.SalonWorkerEntity
 import com.example.data.local.WorkerAvailability
+import com.example.sim.SimPhoneDetector
 import com.example.ui.ApnoFixUiState
 import com.example.ui.components.AvailabilityBadge
+import com.example.ui.components.NewCustomerOfferCard
 import com.example.ui.theme.ApnoAmber
 import com.example.ui.theme.ApnoCobalt
+import com.example.ui.theme.ApnoCobaltDark
+import com.example.ui.theme.OfferAccent
 import com.example.ui.theme.StatusAvailable
 import com.example.ui.theme.StatusAvailableBg
 import com.example.ui.theme.StatusBusy
@@ -89,6 +100,7 @@ import com.example.ui.theme.StatusBusyBg
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val BookedRedBg = Color(0xFFFEE2E2)
 private val BookedRedFg = Color(0xFFDC2626)
@@ -124,12 +136,13 @@ fun SalonScreen(
         slotLabel: String,
         slotEpochMillis: Long
     ) -> Unit,
-    onLoginSalonWorker: (code: String, passcode: String) -> Unit,
+    onLoginSalonWorker: (passcode: String, verifiedPhone: String) -> Unit,
     onLogoutSalonWorker: () -> Unit,
     onUpdateSalonWorkerSchedule: (SalonWorkerEntity) -> Unit,
     onSaveSalonService: (SalonServiceItemEntity, SalonWorkerEntity) -> Unit,
     onDeleteSalonService: (Int, SalonWorkerEntity) -> Unit,
     onUpdateSalonBookingStatus: (Int, BookingStatus, SalonWorkerEntity?) -> Unit,
+    onSaveSalonOffer: (OfferEntity, SalonWorkerEntity) -> Unit,
     onTestSalonAlert: (isReminder: Boolean) -> Unit
 ) {
     var workerDeskMode by remember { mutableStateOf(false) }
@@ -150,7 +163,7 @@ fun SalonScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (workerDeskMode) "Worker ID Control (Timing, Price, Queue)" else "20-Min Fixed Slots • No Waiting",
+                    text = if (workerDeskMode) "Worker Login (Auto Mobile + PIN)" else "20-Min Fixed Slots • No Waiting",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -164,7 +177,7 @@ fun SalonScreen(
                 FilterChip(
                     selected = workerDeskMode,
                     onClick = { workerDeskMode = true },
-                    label = { Text("Worker ID") }
+                    label = { Text("Worker Login") }
                 )
             }
         }
@@ -178,6 +191,7 @@ fun SalonScreen(
                 onSaveService = onSaveSalonService,
                 onDeleteService = onDeleteSalonService,
                 onUpdateBookingStatus = onUpdateSalonBookingStatus,
+                onSaveSalonOffer = onSaveSalonOffer,
                 onTestSalonAlert = onTestSalonAlert
             )
         } else {
@@ -234,7 +248,12 @@ private fun CustomerSalonBookingView(
     val selectedSlot = slots.firstOrNull { it.startMinute == selectedSlotMinute && it.isAvailable }
 
     val chosenServices = workerServices.filter { it.id in selectedServiceIds }
-    val totalPrice = chosenServices.sumOf { it.priceInr }
+    val rawTotalPrice = chosenServices.sumOf { it.priceInr }
+    val activeSalonOffer = uiState.salonOffer
+    val salonDiscountInr = if (uiState.isEligibleForSalonOffer && activeSalonOffer != null && activeSalonOffer.isActive && rawTotalPrice > 0) {
+        (rawTotalPrice * activeSalonOffer.discountPercent / 100.0).roundToInt().coerceAtMost(activeSalonOffer.maxDiscountInr)
+    } else 0
+    val totalPrice = (rawTotalPrice - salonDiscountInr).coerceAtLeast(0)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -335,6 +354,17 @@ private fun CustomerSalonBookingView(
                         Text("Test Ring", fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+        }
+
+        // Salon Welcome Offer Card
+        uiState.salonOffer?.let { sOffer ->
+            item {
+                NewCustomerOfferCard(
+                    offer = sOffer,
+                    isEligible = uiState.isEligibleForSalonOffer,
+                    horizontalPadding = 0.dp
+                )
             }
         }
 
@@ -560,6 +590,16 @@ private fun CustomerSalonBookingView(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Selected Services (${chosenServices.size})", style = MaterialTheme.typography.bodySmall)
+                            Text("Rs.$rawTotalPrice", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (salonDiscountInr > 0 && activeSalonOffer != null) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Salon Welcome (${activeSalonOffer.promoCode})", color = OfferAccent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text("-Rs.$salonDiscountInr", color = OfferAccent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Total Payable", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text("Rs.$totalPrice", fontWeight = FontWeight.ExtraBold, color = ApnoCobalt)
                         }
                         Text(
@@ -643,23 +683,36 @@ private fun CustomerSalonBookingView(
 @Composable
 private fun SalonWorkerDeskView(
     uiState: ApnoFixUiState,
-    onLogin: (code: String, passcode: String) -> Unit,
+    onLogin: (passcode: String, verifiedPhone: String) -> Unit,
     onLogout: () -> Unit,
     onUpdateWorker: (SalonWorkerEntity) -> Unit,
     onSaveService: (SalonServiceItemEntity, SalonWorkerEntity) -> Unit,
     onDeleteService: (Int, SalonWorkerEntity) -> Unit,
     onUpdateBookingStatus: (Int, BookingStatus, SalonWorkerEntity?) -> Unit,
+    onSaveSalonOffer: (OfferEntity, SalonWorkerEntity) -> Unit,
     onTestSalonAlert: (isReminder: Boolean) -> Unit
 ) {
-    val context = LocalContext.current
     val worker = uiState.loggedInSalonWorker
 
     if (worker == null) {
-        var code by remember { mutableStateOf("") }
         var passcode by remember { mutableStateOf("") }
+        var loginError by remember { mutableStateOf<String?>(null) }
+
+        val autoPhone = remember(uiState.session.phone) {
+            SimPhoneDetector.normalizeIndianPhone(uiState.session.phone).ifBlank { uiState.session.phone.trim() }
+        }
+        val matchedWorker = remember(uiState.salonWorkers, autoPhone) {
+            if (autoPhone.isBlank()) null
+            else uiState.salonWorkers.firstOrNull {
+                it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(autoPhone, it.phone)
+            }
+        }
+        val isWorkerRegistered = matchedWorker != null
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
@@ -672,35 +725,100 @@ private fun SalonWorkerDeskView(
                 Icon(Icons.Filled.Lock, contentDescription = null, tint = ApnoCobalt, modifier = Modifier.padding(16.dp))
             }
             Spacer(modifier = Modifier.height(14.dp))
-            Text("Salon Worker ID Login", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Salon Worker Login", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Owner dwara banaye gaye Worker ID aur Passcode se apni timing, price aur bookings control karein.",
+                text = "Registered mobile number aur Worker PIN se login karein.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Surface(
+                color = if (isWorkerRegistered) StatusAvailableBg else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isWorkerRegistered) Icons.Filled.VerifiedUser else Icons.Filled.SimCard,
+                        contentDescription = "Salon Worker Registration Status",
+                        tint = if (isWorkerRegistered) StatusAvailable else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = if (isWorkerRegistered) {
+                            "Registered Worker: ${matchedWorker!!.barberName} ($autoPhone)"
+                        } else {
+                            "Mobile number not registered"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isWorkerRegistered) StatusAvailable else MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isWorkerRegistered) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = "Mobile Registered",
+                            tint = StatusAvailable,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
             OutlinedTextField(
-                value = code,
-                onValueChange = { code = it.uppercase() },
-                label = { Text("Salon Worker ID (e.g. SALON01)") },
+                value = autoPhone.ifBlank { "Not available" },
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("Mobile Number (Auto-Fetched)") },
+                leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) },
+                trailingIcon = {
+                    if (isWorkerRegistered) {
+                        Icon(Icons.Filled.CheckCircle, contentDescription = "Registered", tint = StatusAvailable)
+                    }
+                },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("salon_worker_id_input")
+                modifier = Modifier.fillMaxWidth().testTag("salon_worker_phone_input")
             )
             Spacer(modifier = Modifier.height(10.dp))
             OutlinedTextField(
                 value = passcode,
-                onValueChange = { passcode = it },
-                label = { Text("Worker Passcode") },
+                onValueChange = { passcode = it; loginError = null },
+                enabled = isWorkerRegistered,
+                label = { Text("Worker PIN") },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("salon_worker_pin_input")
             )
+
+            val visibleError = if (!isWorkerRegistered) "Mobile number not registered" else loginError
+            visibleError?.let {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
             Button(
-                onClick = { onLogin(code, passcode) },
-                enabled = code.isNotBlank() && passcode.isNotBlank(),
+                onClick = {
+                    when {
+                        !isWorkerRegistered -> {
+                            loginError = "Mobile number not registered"
+                        }
+                        passcode.isBlank() -> {
+                            loginError = "Worker PIN dalein."
+                        }
+                        else -> onLogin(passcode.trim(), autoPhone)
+                    }
+                },
+                enabled = isWorkerRegistered,
                 modifier = Modifier.fillMaxWidth().height(50.dp).testTag("salon_worker_login_button"),
                 shape = RoundedCornerShape(14.dp)
             ) {
@@ -708,7 +826,7 @@ private fun SalonWorkerDeskView(
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "Note: Naya Salon Worker add karne ka adhikar keval Owner Dashboard ke paas hai.",
+                text = "Note: Salon Worker ka Mobile Number aur PIN keval Owner Dashboard me set hota hai.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -716,6 +834,7 @@ private fun SalonWorkerDeskView(
         return
     }
 
+    val context = LocalContext.current
     val services = remember(uiState.salonServices, worker.id) {
         uiState.salonServices.filter { it.salonWorkerId == worker.id }
     }
@@ -880,6 +999,53 @@ private fun SalonWorkerDeskView(
                                 Icon(Icons.Filled.Delete, contentDescription = "Delete Service", tint = MaterialTheme.colorScheme.error)
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Salon Welcome Offer Editor (Worker Control)
+        item {
+            val sOffer = uiState.salonOffer
+            var offerTitle by remember(sOffer) { mutableStateOf(sOffer?.title ?: "Salon Welcome Offer") }
+            var offerSubtitle by remember(sOffer) { mutableStateOf(sOffer?.subtitle ?: "Get 20% OFF (up to Rs.50) on your first Hair Salon 20-min slot!") }
+            var offerCode by remember(sOffer) { mutableStateOf(sOffer?.promoCode ?: "SALONFIRST20") }
+            var offerPercent by remember(sOffer) { mutableStateOf((sOffer?.discountPercent ?: 20).toString()) }
+            var offerMax by remember(sOffer) { mutableStateOf((sOffer?.maxDiscountInr ?: 50).toString()) }
+            var offerActive by remember(sOffer) { mutableStateOf(sOffer?.isActive ?: true) }
+
+            Card(shape = RoundedCornerShape(18.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Salon Welcome Offer (Edit)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Salon Offer Active", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = offerActive, onCheckedChange = { offerActive = it })
+                    }
+                    OutlinedTextField(value = offerTitle, onValueChange = { offerTitle = it }, label = { Text("Salon Offer Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = offerSubtitle, onValueChange = { offerSubtitle = it }, label = { Text("Salon Offer Subtitle") }, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = offerCode, onValueChange = { offerCode = it.uppercase() }, label = { Text("Code") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = offerPercent, onValueChange = { offerPercent = it.filter { ch -> ch.isDigit() } }, label = { Text("% Off") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
+                        OutlinedTextField(value = offerMax, onValueChange = { offerMax = it.filter { ch -> ch.isDigit() } }, label = { Text("Max Rs") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.8f))
+                    }
+                    Button(
+                        onClick = {
+                            onSaveSalonOffer(
+                                OfferEntity(
+                                    id = 2,
+                                    title = offerTitle.trim().ifBlank { "Salon Welcome Offer" },
+                                    subtitle = offerSubtitle.trim(),
+                                    promoCode = offerCode.trim().ifBlank { "SALONFIRST20" },
+                                    discountPercent = offerPercent.toIntOrNull() ?: 20,
+                                    maxDiscountInr = offerMax.toIntOrNull() ?: 50,
+                                    isActive = offerActive
+                                ),
+                                worker
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("save_salon_worker_offer_button")
+                    ) {
+                        Text("Save Salon Welcome Offer")
                     }
                 }
             }

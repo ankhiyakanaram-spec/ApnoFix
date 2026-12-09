@@ -272,6 +272,7 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
                             onSaveSalonService = viewModel::saveSalonServiceItem,
                             onDeleteSalonService = viewModel::deleteSalonServiceItem,
                             onUpdateSalonBookingStatus = viewModel::updateSalonBookingStatus,
+                            onSaveSalonOffer = viewModel::saveSalonOfferByWorker,
                             onTestSalonAlert = viewModel::testSalonWorkerAndReminderAlert
                         )
 
