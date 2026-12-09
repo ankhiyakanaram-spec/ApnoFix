@@ -1,0 +1,6 @@
+{
+  "name": "ApnoFix",
+  "description": "Village & local area skilled electrician, plumber, CCTV, and home architect booking app powered by Ankhiya Logistic Nokhra, with SIM phone detection, worker/review management, alerts, and Hostinger PHP/MySQL backend.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

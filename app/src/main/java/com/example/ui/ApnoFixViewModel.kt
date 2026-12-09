@@ -1,0 +1,335 @@
+package com.example.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.alerts.ApnoFixAlertManager
+import com.example.alerts.ApnoFixMessagingService
+import com.example.alerts.InAppAlertBanner
+import com.example.data.local.ApnoFixDatabase
+import com.example.data.local.BookingEntity
+import com.example.data.local.BookingStatus
+import com.example.data.local.OfferEntity
+import com.example.data.local.ReviewEntity
+import com.example.data.local.ServiceCategory
+import com.example.data.local.SessionPreferences
+import com.example.data.local.UserSession
+import com.example.data.local.WorkerAvailability
+import com.example.data.local.WorkerEntity
+import com.example.data.repository.ApnoFixRepository
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class ApnoFixUiState(
+    val session: UserSession = UserSession(),
+    val workers: List<WorkerEntity> = emptyList(),
+    val reviews: List<ReviewEntity> = emptyList(),
+    val offer: OfferEntity? = null,
+    val allBookings: List<BookingEntity> = emptyList(),
+    val selectedCategory: ServiceCategory? = null,
+    val onlyAvailable: Boolean = false,
+    val searchQuery: String = "",
+    val isAdminUnlocked: Boolean = false,
+    val activeAlertBanner: InAppAlertBanner? = null,
+    val statusMessage: String? = null,
+    val isBusy: Boolean = false
+) {
+    val customerBookings: List<BookingEntity>
+        get() = if (session.phone.isBlank()) emptyList()
+        else allBookings.filter { it.customerPhone == session.phone }
+
+    val isEligibleForNewCustomerOffer: Boolean
+        get() = customerBookings.none { it.status != BookingStatus.CANCELLED }
+
+    val filteredWorkers: List<WorkerEntity>
+        get() = workers.filter { w ->
+            val catMatch = selectedCategory == null || w.category == selectedCategory
+            val availMatch = !onlyAvailable || w.availability == WorkerAvailability.AVAILABLE
+            val queryMatch = searchQuery.isBlank() ||
+                w.name.contains(searchQuery, ignoreCase = true) ||
+                w.specialty.contains(searchQuery, ignoreCase = true) ||
+                w.villageArea.contains(searchQuery, ignoreCase = true)
+            catMatch && availMatch && queryMatch
+        }
+}
+
+class ApnoFixViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val alertManager = ApnoFixAlertManager(application)
+    private val repository = ApnoFixRepository(
+        dao = ApnoFixDatabase.getInstance(application).dao(),
+        prefs = SessionPreferences(application),
+        alertManager = alertManager
+    )
+
+    private val selectedCategory = MutableStateFlow<ServiceCategory?>(null)
+    private val onlyAvailable = MutableStateFlow(false)
+    private val searchQuery = MutableStateFlow("")
+    private val isAdminUnlocked = MutableStateFlow(false)
+    private val activeAlertBanner = MutableStateFlow<InAppAlertBanner?>(null)
+    private val statusMessage = MutableStateFlow<String?>(null)
+    private val isBusy = MutableStateFlow(false)
+
+    private val filterState = combine(
+        selectedCategory,
+        onlyAvailable,
+        searchQuery,
+        isAdminUnlocked
+    ) { cat, avail, query, admin ->
+        FilterQuad(cat, avail, query, admin)
+    }
+
+    private val transientState = combine(
+        activeAlertBanner,
+        statusMessage,
+        isBusy
+    ) { banner, msg, busy ->
+        TransientTriple(banner, msg, busy)
+    }
+
+    val uiState: StateFlow<ApnoFixUiState> = combine(
+        repository.sessionFlow,
+        repository.workersFlow,
+        repository.reviewsFlow,
+        repository.offerFlow,
+        repository.allBookingsFlow,
+        filterState,
+        transientState
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val session = values[0] as UserSession
+        @Suppress("UNCHECKED_CAST")
+        val workers = values[1] as List<WorkerEntity>
+        @Suppress("UNCHECKED_CAST")
+        val reviews = values[2] as List<ReviewEntity>
+        val offer = values[3] as OfferEntity?
+        @Suppress("UNCHECKED_CAST")
+        val bookings = values[4] as List<BookingEntity>
+        val filter = values[5] as FilterQuad
+        val transient = values[6] as TransientTriple
+
+        ApnoFixUiState(
+            session = session,
+            workers = workers,
+            reviews = reviews,
+            offer = offer,
+            allBookings = bookings,
+            selectedCategory = filter.category,
+            onlyAvailable = filter.onlyAvailable,
+            searchQuery = filter.searchQuery,
+            isAdminUnlocked = filter.isAdminUnlocked,
+            activeAlertBanner = transient.banner,
+            statusMessage = transient.message,
+            isBusy = transient.isBusy
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = ApnoFixUiState()
+    )
+
+    init {
+        viewModelScope.launch {
+            repository.ensureInitialDataSeeded()
+            repository.syncFromHostingerIfConfigured()
+        }
+        ApnoFixMessagingService.fetchCurrentTokenIfConfigured(application) { token ->
+            viewModelScope.launch {
+                repository.saveAndRegisterFcmToken(token)
+            }
+        }
+        startRemoteAlertPolling()
+    }
+
+    private fun startRemoteAlertPolling() {
+        viewModelScope.launch {
+            while (isActive) {
+                delay(8000)
+                val banner = repository.pollRemoteAlerts(isAdminMode = isAdminUnlocked.value)
+                if (banner != null) {
+                    activeAlertBanner.value = banner
+                }
+            }
+        }
+    }
+
+    fun selectCategory(category: ServiceCategory?) {
+        selectedCategory.value = category
+    }
+
+    fun toggleOnlyAvailable() {
+        onlyAvailable.value = !onlyAvailable.value
+    }
+
+    fun updateSearchQuery(query: String) {
+        searchQuery.value = query
+    }
+
+    fun loginCustomer(name: String, phone: String, address: String, simVerified: Boolean) {
+        viewModelScope.launch {
+            isBusy.value = true
+            repository.loginCustomer(name, phone, address, simVerified)
+            isBusy.value = false
+            statusMessage.value = "Welcome to ApnoFix, ${name.trim()}!"
+        }
+    }
+
+    fun logoutCustomer() {
+        viewModelScope.launch {
+            repository.logoutCustomer()
+            isAdminUnlocked.value = false
+        }
+    }
+
+    fun createBooking(worker: WorkerEntity, problemNote: String, preferredSlot: String) {
+        viewModelScope.launch {
+            isBusy.value = true
+            val (booking, alertBanner) = repository.createBooking(worker, problemNote, preferredSlot)
+            isBusy.value = false
+            activeAlertBanner.value = alertBanner
+            val offerText = if (booking.discountInr > 0) " (Saved Rs.${booking.discountInr}!)" else ""
+            statusMessage.value = "Booking #${booking.id} confirmed for ${worker.name}$offerText"
+        }
+    }
+
+    fun submitReview(workerId: Int, rating: Int, comment: String) {
+        viewModelScope.launch {
+            repository.submitReview(workerId, rating, comment)
+            statusMessage.value = "Thank you! Your review has been published."
+        }
+    }
+
+    fun claimOrUnlockAdmin(pin: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.claimOrVerifyAdminPin(pin)
+            res.onSuccess {
+                isAdminUnlocked.value = true
+                statusMessage.value = "Owner Dashboard unlocked"
+                onSuccess()
+            }.onFailure { err ->
+                statusMessage.value = err.message ?: "Incorrect PIN"
+            }
+        }
+    }
+
+    fun lockAdmin() {
+        isAdminUnlocked.value = false
+    }
+
+    fun dispatchTechnician(booking: BookingEntity) {
+        viewModelScope.launch {
+            val banner = repository.dispatchTechnician(booking)
+            activeAlertBanner.value = banner
+            statusMessage.value = "Technician Visit Alert sent to ${booking.customerName}!"
+        }
+    }
+
+    fun updateBookingStatus(bookingId: Int, status: BookingStatus) {
+        viewModelScope.launch {
+            repository.updateBookingStatus(bookingId, status)
+            statusMessage.value = "Booking #$bookingId updated to ${status.label}"
+        }
+    }
+
+    fun saveWorker(worker: WorkerEntity) {
+        viewModelScope.launch {
+            repository.saveWorker(worker)
+            statusMessage.value = if (worker.id == 0) "Worker ${worker.name} added" else "Worker ${worker.name} updated"
+        }
+    }
+
+    fun toggleWorkerAvailability(workerId: Int, availability: WorkerAvailability) {
+        viewModelScope.launch {
+            repository.toggleWorkerAvailability(workerId, availability)
+            statusMessage.value = "Availability set to ${availability.label}"
+        }
+    }
+
+    fun deleteWorker(workerId: Int) {
+        viewModelScope.launch {
+            repository.deleteWorker(workerId)
+            statusMessage.value = "Worker profile removed"
+        }
+    }
+
+    fun moderateReview(review: ReviewEntity, isVisible: Boolean, adminReply: String?) {
+        viewModelScope.launch {
+            repository.moderateReview(review, isVisible, adminReply)
+            statusMessage.value = if (isVisible) "Review updated & visible" else "Review hidden from public"
+        }
+    }
+
+    fun deleteReview(review: ReviewEntity) {
+        viewModelScope.launch {
+            repository.deleteReview(review)
+            statusMessage.value = "Review deleted"
+        }
+    }
+
+    fun saveOffer(offer: OfferEntity) {
+        viewModelScope.launch {
+            repository.saveOffer(offer)
+            statusMessage.value = "New Customer Offer updated"
+        }
+    }
+
+    fun saveAndTestHostingerUrl(url: String) {
+        viewModelScope.launch {
+            isBusy.value = true
+            val res = repository.saveAndTestHostingerUrl(url)
+            isBusy.value = false
+            statusMessage.value = res.getOrElse { it.message ?: "Hostinger connection error" }
+        }
+    }
+
+    fun syncNow() {
+        viewModelScope.launch {
+            isBusy.value = true
+            val res = repository.syncFromHostingerIfConfigured()
+            isBusy.value = false
+            statusMessage.value = res.getOrElse { it.message ?: "Local offline mode active" }
+        }
+    }
+
+    fun testAdminBookingAlert() {
+        val title = "New Booking Alert - ApnoFix"
+        val message = "Test Alert: Customer in Nokhra requested Electrician visit."
+        alertManager.triggerAdminBookingAlert(title, message)
+        activeAlertBanner.value = InAppAlertBanner(isAdminAlert = true, title = title, message = message)
+    }
+
+    fun testCustomerVisitAlert() {
+        val title = "Technician Visit Alert - ApnoFix"
+        val message = "Test Alert: Ramesh Kumar (Electrician) is arriving at your home!"
+        alertManager.triggerCustomerVisitAlert(title, message)
+        activeAlertBanner.value = InAppAlertBanner(isAdminAlert = false, title = title, message = message)
+    }
+
+    fun dismissAlertBanner() {
+        alertManager.stopSound()
+        activeAlertBanner.value = null
+    }
+
+    fun clearStatusMessage() {
+        statusMessage.value = null
+    }
+
+    private data class FilterQuad(
+        val category: ServiceCategory?,
+        val onlyAvailable: Boolean,
+        val searchQuery: String,
+        val isAdminUnlocked: Boolean
+    )
+
+    private data class TransientTriple(
+        val banner: InAppAlertBanner?,
+        val message: String?,
+        val isBusy: Boolean
+    )
+}
