@@ -593,7 +593,11 @@ fun AlertTopBanner(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (it.isAdminAlert) Color(0xFFB45309) else ApnoCobalt
+                    containerColor = when {
+                        it.isAdminAlert -> Color(0xFFB45309)
+                        it.isTechnicianAlert -> StatusAvailable
+                        else -> ApnoCobalt
+                    }
                 ),
                 elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
             ) {

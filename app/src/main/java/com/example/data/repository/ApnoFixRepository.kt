@@ -13,6 +13,7 @@ import com.example.data.local.UserSession
 import com.example.data.local.WorkerAvailability
 import com.example.data.local.WorkerEntity
 import com.example.data.remote.HostingerApiService
+import com.example.sim.SimPhoneDetector
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
@@ -171,6 +172,9 @@ class ApnoFixRepository(
     ) {
         prefs.saveCustomerLogin(name, phone, address, simVerified)
         val session = prefs.sessionFlow.first()
+        val isTechnician = dao.observeAllWorkers().first().any {
+            SimPhoneDetector.isSamePhone(it.phone, phone)
+        }
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
             runCatching {
                 api.loginCustomer(
@@ -184,7 +188,7 @@ class ApnoFixRepository(
                 if (session.fcmToken.isNotBlank()) {
                     api.registerFcmToken(
                         mapOf(
-                            "role" to "CUSTOMER",
+                            "role" to if (isTechnician) "TECHNICIAN" else "CUSTOMER",
                             "phone" to phone,
                             "fcm_token" to session.fcmToken
                         )
@@ -329,6 +333,7 @@ class ApnoFixRepository(
 
     suspend fun dispatchTechnician(booking: BookingEntity): InAppAlertBanner {
         dao.updateBookingStatus(booking.id, BookingStatus.DISPATCHED)
+        val worker = dao.getWorkerById(booking.workerId)
         val session = prefs.sessionFlow.first()
         if (session.adminBearerToken.isNotBlank()) {
             HostingerApiService.create(session.hostingerUrl)?.let { api ->
@@ -341,15 +346,34 @@ class ApnoFixRepository(
             }
         }
 
-        val alertTitle = "Technician Visit Alert - ApnoFix"
-        val alertMessage = "Technician ${booking.workerName} is on the way to ${booking.customerAddress}!"
-        alertManager.triggerCustomerVisitAlert(alertTitle, alertMessage)
+        val techName = worker?.name ?: booking.workerName
+        val techPhone = worker?.phone?.takeIf { it.isNotBlank() } ?: "Registered Tech"
+        val isCurrentDeviceTech = SimPhoneDetector.isSamePhone(session.phone, worker?.phone)
 
-        return InAppAlertBanner(
-            isAdminAlert = false,
-            title = alertTitle,
-            message = alertMessage
-        )
+        return if (isCurrentDeviceTech) {
+            val techTitle = "New Job Dispatched - ApnoFix"
+            val techMsg = "Job #${booking.id}: Visit ${booking.customerName} (${booking.customerPhone}) at ${booking.customerAddress} - ${booking.problemNote}"
+            alertManager.triggerTechnicianJobAlert(techTitle, techMsg)
+            InAppAlertBanner(
+                isAdminAlert = false,
+                isTechnicianAlert = true,
+                title = techTitle,
+                message = techMsg
+            )
+        } else {
+            val alertTitle = "Dispatched: Customer & Technician Alerted"
+            val alertMessage = "Visit alert sent to ${booking.customerName} & job alert sent to $techName ($techPhone) for ${booking.customerAddress}."
+            alertManager.triggerCustomerVisitAlert(
+                "Technician Visit Alert - ApnoFix",
+                "Technician $techName is on the way to ${booking.customerAddress}!"
+            )
+            InAppAlertBanner(
+                isAdminAlert = false,
+                isTechnicianAlert = false,
+                title = alertTitle,
+                message = alertMessage
+            )
+        }
     }
 
     suspend fun updateBookingStatus(bookingId: Int, status: BookingStatus) {
@@ -516,28 +540,51 @@ class ApnoFixRepository(
         }
     }
 
-    suspend fun claimOrVerifyAdminPin(pin: String): Result<Unit> {
+    suspend fun claimOrVerifyAdminPin(pin: String, verifiedOwnerPhone: String): Result<Unit> {
+        if (!SimPhoneDetector.isOwnerSim(verifiedOwnerPhone)) {
+            return Result.failure(
+                IllegalStateException(
+                    "Owner SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} must be present in this mobile to login."
+                )
+            )
+        }
+
         val session = prefs.sessionFlow.first()
         if (!session.isAdminPinClaimed) {
             prefs.saveAdminPinHash(pin)
         } else if (!prefs.verifyPin(pin, session.adminPinHash)) {
-            return Result.failure(IllegalArgumentException("Incorrect Admin PIN"))
+            return Result.failure(IllegalArgumentException("Incorrect Owner PIN"))
         }
 
+        val normalizedOwnerPhone = SimPhoneDetector.normalizeIndianPhone(verifiedOwnerPhone)
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
-            runCatching {
-                val res = api.adminClaimOrLogin(mapOf("pin" to pin))
-                if (res.ok && !res.token.isNullOrBlank()) {
+            val remoteResult = runCatching {
+                api.adminClaimOrLogin(
+                    mapOf(
+                        "pin" to pin,
+                        "owner_phone" to normalizedOwnerPhone
+                    )
+                )
+            }
+            remoteResult.onSuccess { res ->
+                if (!res.ok) {
+                    return Result.failure(
+                        IllegalStateException(res.error ?: "Owner authentication failed on server")
+                    )
+                }
+                if (!res.token.isNullOrBlank()) {
                     prefs.saveAdminToken(res.token)
                 }
                 if (session.fcmToken.isNotBlank()) {
-                    api.registerFcmToken(
-                        mapOf(
-                            "role" to "ADMIN",
-                            "phone" to session.phone,
-                            "fcm_token" to session.fcmToken
+                    runCatching {
+                        api.registerFcmToken(
+                            mapOf(
+                                "role" to "ADMIN",
+                                "phone" to normalizedOwnerPhone,
+                                "fcm_token" to session.fcmToken
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
@@ -547,12 +594,15 @@ class ApnoFixRepository(
     suspend fun saveAndRegisterFcmToken(token: String) {
         prefs.saveFcmToken(token)
         val session = prefs.sessionFlow.first()
+        val isTechnician = dao.observeAllWorkers().first().any {
+            SimPhoneDetector.isSamePhone(it.phone, session.phone)
+        }
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
             if (session.phone.isNotBlank()) {
                 runCatching {
                     api.registerFcmToken(
                         mapOf(
-                            "role" to "CUSTOMER",
+                            "role" to if (isTechnician) "TECHNICIAN" else "CUSTOMER",
                             "phone" to session.phone,
                             "fcm_token" to token
                         )
@@ -583,19 +633,39 @@ class ApnoFixRepository(
         if (isAdminMode && session.adminBearerToken.isBlank()) return null
         if (!isAdminMode && session.phone.isBlank()) return null
 
+        val isTechnician = !isAdminMode && dao.observeAllWorkers().first().any {
+            SimPhoneDetector.isSamePhone(it.phone, session.phone)
+        }
+
         return runCatching {
             val res = api.pollAlerts(
-                role = if (isAdminMode) "ADMIN" else "CUSTOMER",
+                role = when {
+                    isAdminMode -> "ADMIN"
+                    isTechnician -> "TECHNICIAN"
+                    else -> "CUSTOMER"
+                },
                 phone = session.phone,
                 bearer = if (isAdminMode) "Bearer ${session.adminBearerToken}" else null
             )
             val firstAlert = res.alerts.firstOrNull() ?: return null
-            if (isAdminMode) {
-                alertManager.triggerAdminBookingAlert(firstAlert.title, firstAlert.message)
-                InAppAlertBanner(isAdminAlert = true, title = firstAlert.title, message = firstAlert.message)
-            } else {
-                alertManager.triggerCustomerVisitAlert(firstAlert.title, firstAlert.message)
-                InAppAlertBanner(isAdminAlert = false, title = firstAlert.title, message = firstAlert.message)
+            when {
+                isAdminMode || firstAlert.targetRole.equals("ADMIN", ignoreCase = true) -> {
+                    alertManager.triggerAdminBookingAlert(firstAlert.title, firstAlert.message)
+                    InAppAlertBanner(isAdminAlert = true, title = firstAlert.title, message = firstAlert.message)
+                }
+                firstAlert.targetRole.equals("TECHNICIAN", ignoreCase = true) -> {
+                    alertManager.triggerTechnicianJobAlert(firstAlert.title, firstAlert.message)
+                    InAppAlertBanner(
+                        isAdminAlert = false,
+                        isTechnicianAlert = true,
+                        title = firstAlert.title,
+                        message = firstAlert.message
+                    )
+                }
+                else -> {
+                    alertManager.triggerCustomerVisitAlert(firstAlert.title, firstAlert.message)
+                    InAppAlertBanner(isAdminAlert = false, title = firstAlert.title, message = firstAlert.message)
+                }
             }
         }.getOrNull()
     }

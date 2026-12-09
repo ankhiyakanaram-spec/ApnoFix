@@ -31,4 +31,10 @@ ApnoFix already includes `ApnoFixMessagingService` + Hostinger FCM HTTP v1 push 
 1. Go to [Firebase Console](https://console.firebase.google.com/) -> **Create Project** (Free Spark Plan).
 2. Add an **Android App** with package name **`com.aistudio.apnofix.nokhra`** -> download `google-services.json` and place it in `app/google-services.json` in your GitHub repo (the next GitHub Actions APK build will automatically include FCM!).
 3. In Firebase Console -> **Project Settings -> Service Accounts -> Generate new private key**, download the JSON file and upload it **outside** `public_html` on Hostinger (e.g. `/home/your_user/firebase-service-account.json`, or update `FIREBASE_SERVICE_ACCOUNT_PATH` in `config.php`).
-4. Now Admin booking alerts and Customer technician visit alerts will ring even when the app is completely closed!
+4. Now Admin booking alerts, Customer technician visit alerts, and Technician job dispatch alerts will ring even when the app is completely closed!
+5. If upgrading an earlier Hostinger database, run this SQL in phpMyAdmin:
+   ```sql
+   ALTER TABLE alerts MODIFY target_role ENUM('ADMIN', 'CUSTOMER', 'TECHNICIAN') NOT NULL;
+   ALTER TABLE fcm_tokens MODIFY role ENUM('ADMIN', 'CUSTOMER', 'TECHNICIAN') NOT NULL;
+   ```
+

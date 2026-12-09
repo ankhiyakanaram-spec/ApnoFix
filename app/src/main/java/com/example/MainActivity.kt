@@ -207,12 +207,19 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
 
                         AppTab.BOOKINGS -> BookingsScreen(
                             uiState = uiState,
-                            onSimulateVisitAlert = viewModel::testCustomerVisitAlert
+                            onSimulateVisitAlert = viewModel::testCustomerVisitAlert,
+                            onSimulateTechnicianAlert = viewModel::testTechnicianJobAlert,
+                            onToggleTechAvailability = viewModel::toggleWorkerAvailability,
+                            onMarkJobCompleted = { bookingId ->
+                                viewModel.updateBookingStatus(bookingId, com.example.data.local.BookingStatus.COMPLETED)
+                            }
                         )
 
                         AppTab.ADMIN -> AdminDashboardScreen(
                             uiState = uiState,
-                            onUnlockOrClaimPin = { pin -> viewModel.claimOrUnlockAdmin(pin) },
+                            onUnlockOrClaimPin = { pin, verifiedOwnerPhone ->
+                                viewModel.claimOrUnlockAdmin(pin, verifiedOwnerPhone)
+                            },
                             onLockAdmin = viewModel::lockAdmin,
                             onDispatchBooking = viewModel::dispatchTechnician,
                             onUpdateBookingStatus = viewModel::updateBookingStatus,
@@ -223,7 +230,8 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
                             onDeleteReview = viewModel::deleteReview,
                             onSaveOffer = viewModel::saveOffer,
                             onSaveHostingerUrl = viewModel::saveAndTestHostingerUrl,
-                            onTestAdminAlert = viewModel::testAdminBookingAlert
+                            onTestAdminAlert = viewModel::testAdminBookingAlert,
+                            onTestTechnicianAlert = viewModel::testTechnicianJobAlert
                         )
 
                         AppTab.HELP -> HelpScreen(

@@ -22,6 +22,7 @@ import com.example.R
 data class InAppAlertBanner(
     val id: Long = System.currentTimeMillis(),
     val isAdminAlert: Boolean,
+    val isTechnicianAlert: Boolean = false,
     val title: String,
     val message: String
 )
@@ -31,6 +32,7 @@ class ApnoFixAlertManager(private val context: Context) {
     companion object {
         const val CHANNEL_ADMIN_BOOKING = "apnofix_admin_booking_alerts"
         const val CHANNEL_CUSTOMER_VISIT = "apnofix_customer_visit_alerts"
+        const val CHANNEL_TECHNICIAN_JOB = "apnofix_technician_job_alerts"
     }
 
     private val notificationManager =
@@ -74,8 +76,20 @@ class ApnoFixAlertManager(private val context: Context) {
                 setSound(alertSoundUri, audioAttrs)
             }
 
+            val technicianChannel = NotificationChannel(
+                CHANNEL_TECHNICIAN_JOB,
+                "Technician Job Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Rings on the technician phone when the owner dispatches a booking"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 450, 150, 450, 150, 450)
+                setSound(alertSoundUri, audioAttrs)
+            }
+
             notificationManager.createNotificationChannel(adminChannel)
             notificationManager.createNotificationChannel(customerChannel)
+            notificationManager.createNotificationChannel(technicianChannel)
         }
     }
 
@@ -93,6 +107,16 @@ class ApnoFixAlertManager(private val context: Context) {
         postSystemNotification(
             channelId = CHANNEL_CUSTOMER_VISIT,
             notificationId = (System.currentTimeMillis() % 100000).toInt() + 100000,
+            title = title,
+            message = message
+        )
+        playAlertSoundAndVibrate()
+    }
+
+    fun triggerTechnicianJobAlert(title: String, message: String) {
+        postSystemNotification(
+            channelId = CHANNEL_TECHNICIAN_JOB,
+            notificationId = (System.currentTimeMillis() % 100000).toInt() + 200000,
             title = title,
             message = message
         )

@@ -115,6 +115,22 @@ object SimPhoneDetector {
         return results.distinctBy { it.number }
     }
 
+    const val OWNER_REQUIRED_SIM_LAST10 = "6367163229"
+
+    fun last10Digits(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val digits = raw.filter { it.isDigit() }
+        return if (digits.length >= 10) digits.takeLast(10) else digits
+    }
+
+    fun isSamePhone(first: String?, second: String?): Boolean {
+        val a = last10Digits(first)
+        val b = last10Digits(second)
+        return a.length == 10 && a == b
+    }
+
+    fun isOwnerSim(raw: String?): Boolean = last10Digits(raw) == OWNER_REQUIRED_SIM_LAST10
+
     fun normalizeIndianPhone(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
         val digits = raw.filter { it.isDigit() }

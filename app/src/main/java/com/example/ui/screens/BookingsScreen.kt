@@ -11,14 +11,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -27,9 +33,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.local.BookingEntity
 import com.example.data.local.BookingStatus
+import com.example.data.local.WorkerAvailability
 import com.example.ui.ApnoFixUiState
 import com.example.ui.theme.ApnoCobalt
 import com.example.ui.theme.OfferAccent
@@ -43,9 +52,14 @@ import com.example.ui.theme.StatusOfflineBg
 @Composable
 fun BookingsScreen(
     uiState: ApnoFixUiState,
-    onSimulateVisitAlert: () -> Unit
+    onSimulateVisitAlert: () -> Unit,
+    onSimulateTechnicianAlert: () -> Unit,
+    onToggleTechAvailability: (Int, WorkerAvailability) -> Unit,
+    onMarkJobCompleted: (Int) -> Unit
 ) {
     val bookings = uiState.customerBookings
+    val techWorker = uiState.matchedTechnicianWorker
+    val techJobs = uiState.technicianAssignedBookings
 
     Column(
         modifier = Modifier
@@ -58,31 +72,35 @@ fun BookingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "My Bookings",
+                    text = if (techWorker != null) "Jobs & Bookings" else "My Bookings",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Live technician dispatch & visit status",
+                    text = if (techWorker != null) {
+                        "Technician & customer dispatch alerts"
+                    } else {
+                        "Live technician dispatch & visit status"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             OutlinedButton(
-                onClick = onSimulateVisitAlert,
+                onClick = if (techWorker != null) onSimulateTechnicianAlert else onSimulateVisitAlert,
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.size(6.dp))
-                Text("Test Alert")
+                Text(if (techWorker != null) "Tech Ring" else "Test Alert")
             }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        if (bookings.isEmpty()) {
+        if (bookings.isEmpty() && techWorker == null) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -113,75 +131,198 @@ fun BookingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
-                items(bookings, key = { it.id }) { booking ->
-                    val (badgeBg, badgeFg) = when (booking.status) {
-                        BookingStatus.PENDING -> StatusBusyBg to StatusBusy
-                        BookingStatus.DISPATCHED -> StatusAvailableBg to StatusAvailable
-                        BookingStatus.COMPLETED -> MaterialTheme.colorScheme.primaryContainer to ApnoCobalt
-                        BookingStatus.CANCELLED -> StatusOfflineBg to StatusOffline
-                    }
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                if (techWorker != null) {
+                    item(key = "tech_panel_header") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = StatusAvailableBg)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = "#${booking.id} • ${booking.workerName}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Surface(color = badgeBg, shape = RoundedCornerShape(50)) {
-                                    Text(
-                                        text = booking.status.label,
-                                        color = badgeFg,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.DirectionsRun,
+                                        contentDescription = null,
+                                        tint = StatusAvailable
                                     )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Technician Job Desk • ${techWorker.name}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StatusAvailable
+                                        )
+                                        Text(
+                                            text = "Jab Owner dispatch karenge tab is phone par ring alert aayega.",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
                                 }
-                            }
-                            Text(
-                                text = "${booking.category.label} • Slot: ${booking.preferredSlot}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "Work: ${booking.problemNote}",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Estimated Visit: Rs.${booking.estimatedVisitInr}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = ApnoCobalt,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                if (booking.discountInr > 0) {
-                                    Text(
-                                        text = "Offer Saved Rs.${booking.discountInr}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = OfferAccent,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    WorkerAvailability.entries.forEach { state ->
+                                        FilterChip(
+                                            selected = techWorker.availability == state,
+                                            onClick = { onToggleTechAvailability(techWorker.id, state) },
+                                            label = { Text(state.label, style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
                                 }
                             }
                         }
+                    }
+
+                    if (techJobs.isEmpty()) {
+                        item(key = "tech_jobs_empty") {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "No dispatched jobs assigned to you yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(techJobs, key = { "tech_${it.id}" }) { job ->
+                            BookingSummaryCard(
+                                booking = job,
+                                isTechnicianView = true,
+                                onMarkCompleted = { onMarkJobCompleted(job.id) }
+                            )
+                        }
+                    }
+                }
+
+                if (bookings.isNotEmpty()) {
+                    item(key = "customer_bookings_header") {
+                        Text(
+                            text = "My Customer Bookings",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    items(bookings, key = { "cust_${it.id}" }) { booking ->
+                        BookingSummaryCard(
+                            booking = booking,
+                            isTechnicianView = false,
+                            onMarkCompleted = {}
+                        )
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun BookingSummaryCard(
+    booking: BookingEntity,
+    isTechnicianView: Boolean,
+    onMarkCompleted: () -> Unit
+) {
+    val (badgeBg, badgeFg) = when (booking.status) {
+        BookingStatus.PENDING -> StatusBusyBg to StatusBusy
+        BookingStatus.DISPATCHED -> StatusAvailableBg to StatusAvailable
+        BookingStatus.COMPLETED -> MaterialTheme.colorScheme.primaryContainer to ApnoCobalt
+        BookingStatus.CANCELLED -> StatusOfflineBg to StatusOffline
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isTechnicianView) {
+                        "Job #${booking.id} • ${booking.customerName}"
+                    } else {
+                        "#${booking.id} • ${booking.workerName}"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(color = badgeBg, shape = RoundedCornerShape(50)) {
+                    Text(
+                        text = booking.status.label,
+                        color = badgeFg,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            if (isTechnicianView) {
+                Text(
+                    text = "Customer Phone: ${booking.customerPhone}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ApnoCobalt,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Address: ${booking.customerAddress}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Text(
+                text = "${booking.category.label} • Slot: ${booking.preferredSlot}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "Work: ${booking.problemNote}",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Estimated Visit: Rs.${booking.estimatedVisitInr}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = ApnoCobalt,
+                    fontWeight = FontWeight.Bold
+                )
+                if (booking.discountInr > 0) {
+                    Text(
+                        text = "Offer Saved Rs.${booking.discountInr}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = OfferAccent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            if (isTechnicianView && booking.status == BookingStatus.DISPATCHED) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Button(
+                    onClick = onMarkCompleted,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusAvailable)
+                ) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Mark Job Completed", color = Color.White)
+                }
+            }
+        }
+    }
+}
+

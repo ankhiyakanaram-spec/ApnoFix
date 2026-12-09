@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,13 +26,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -51,6 +58,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,16 +79,20 @@ import com.example.data.local.ReviewEntity
 import com.example.data.local.ServiceCategory
 import com.example.data.local.WorkerAvailability
 import com.example.data.local.WorkerEntity
+import com.example.sim.SimPhoneDetector
 import com.example.ui.ApnoFixUiState
 import com.example.ui.components.AvailabilityBadge
 import com.example.ui.theme.ApnoAmber
 import com.example.ui.theme.ApnoCobalt
+import com.example.ui.theme.ApnoCobaltDark
 import com.example.ui.theme.StatusAvailable
+import com.example.ui.theme.StatusAvailableBg
+import com.google.android.gms.auth.api.identity.Identity
 
 @Composable
 fun AdminDashboardScreen(
     uiState: ApnoFixUiState,
-    onUnlockOrClaimPin: (String) -> Unit,
+    onUnlockOrClaimPin: (pin: String, verifiedOwnerPhone: String) -> Unit,
     onLockAdmin: () -> Unit,
     onDispatchBooking: (BookingEntity) -> Unit,
     onUpdateBookingStatus: (Int, BookingStatus) -> Unit,
@@ -91,11 +103,13 @@ fun AdminDashboardScreen(
     onDeleteReview: (ReviewEntity) -> Unit,
     onSaveOffer: (OfferEntity) -> Unit,
     onSaveHostingerUrl: (String) -> Unit,
-    onTestAdminAlert: () -> Unit
+    onTestAdminAlert: () -> Unit,
+    onTestTechnicianAlert: () -> Unit
 ) {
     if (!uiState.isAdminUnlocked) {
         AdminPinGate(
             isClaimed = uiState.session.isAdminPinClaimed,
+            currentSessionPhone = uiState.session.phone,
             onSubmitPin = onUnlockOrClaimPin
         )
         return
@@ -147,6 +161,9 @@ fun AdminDashboardScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     IconButton(onClick = onTestAdminAlert) {
                         Icon(Icons.Filled.NotificationsActive, contentDescription = "Test Admin Booking Ring", tint = ApnoAmber)
+                    }
+                    IconButton(onClick = onTestTechnicianAlert) {
+                        Icon(Icons.Filled.DirectionsRun, contentDescription = "Test Technician Job Alert", tint = StatusAvailable)
                     }
                     IconButton(onClick = onLockAdmin) {
                         Icon(Icons.Filled.Lock, contentDescription = "Lock Admin")
@@ -211,15 +228,121 @@ fun AdminDashboardScreen(
 @Composable
 private fun AdminPinGate(
     isClaimed: Boolean,
-    onSubmitPin: (String) -> Unit
+    currentSessionPhone: String,
+    onSubmitPin: (pin: String, verifiedOwnerPhone: String) -> Unit
 ) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+
     var pin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
+    var verifiedOwnerPhone by remember { mutableStateOf("") }
+    var simStatusMessage by remember { mutableStateOf("Checking device SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10}...") }
     var error by remember { mutableStateOf<String?>(null) }
+
+    val isOwnerSimVerified = SimPhoneDetector.isOwnerSim(verifiedOwnerPhone)
+
+    fun evaluateSimNumber(detectedRaw: String?, sourceLabel: String) {
+        val clean = SimPhoneDetector.normalizeIndianPhone(detectedRaw)
+        if (SimPhoneDetector.isOwnerSim(clean)) {
+            verifiedOwnerPhone = clean
+            simStatusMessage = "Owner SIM Verified ($clean via $sourceLabel)"
+            error = null
+        } else if (clean.isNotBlank()) {
+            error = "Detected SIM $clean does not match Owner SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10}."
+            simStatusMessage = "Owner SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} not selected."
+        }
+    }
+
+    val ownerPhoneHintLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            try {
+                val picked = Identity.getSignInClient(context).getPhoneNumberFromIntent(result.data)
+                evaluateSimNumber(picked, "SIM Picker")
+                return@rememberLauncherForActivityResult
+            } catch (_: Exception) {
+            }
+        }
+        val subs = SimPhoneDetector.readActiveSimNumbers(context)
+        val matched = subs.firstOrNull { SimPhoneDetector.isOwnerSim(it.number) }
+        if (matched != null) {
+            evaluateSimNumber(matched.number, matched.carrierLabel)
+        } else {
+            error = "Owner SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} must be inserted in this mobile."
+        }
+    }
+
+    val readPhonePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val subs = SimPhoneDetector.readActiveSimNumbers(context)
+            val matched = subs.firstOrNull { SimPhoneDetector.isOwnerSim(it.number) }
+            if (matched != null) {
+                evaluateSimNumber(matched.number, matched.carrierLabel)
+                return@rememberLauncherForActivityResult
+            }
+        }
+        if (activity != null) {
+            SimPhoneDetector.requestGooglePhoneNumberHint(
+                activity = activity,
+                onIntentReady = { ownerPhoneHintLauncher.launch(it) },
+                onUnavailable = {
+                    error = "Insert SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} to verify Owner access."
+                }
+            )
+        }
+    }
+
+    fun triggerOwnerSimVerification() {
+        if (SimPhoneDetector.isOwnerSim(currentSessionPhone)) {
+            evaluateSimNumber(currentSessionPhone, "Active Login SIM")
+            return
+        }
+        val subs = SimPhoneDetector.readActiveSimNumbers(context)
+        val matched = subs.firstOrNull { SimPhoneDetector.isOwnerSim(it.number) }
+        if (matched != null) {
+            evaluateSimNumber(matched.number, matched.carrierLabel)
+            return
+        }
+        if (activity != null) {
+            simStatusMessage = "Select Owner SIM (${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10})..."
+            SimPhoneDetector.requestGooglePhoneNumberHint(
+                activity = activity,
+                onIntentReady = { ownerPhoneHintLauncher.launch(it) },
+                onUnavailable = {
+                    if (!SimPhoneDetector.hasReadPhoneNumbersPermission(context)) {
+                        readPhonePermLauncher.launch(Manifest.permission.READ_PHONE_NUMBERS)
+                    } else {
+                        error = "Owner SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} not detected on device."
+                    }
+                }
+            )
+        } else {
+            error = "Owner SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} required on mobile device."
+        }
+    }
+
+    LaunchedEffect(currentSessionPhone) {
+        if (SimPhoneDetector.isOwnerSim(currentSessionPhone)) {
+            evaluateSimNumber(currentSessionPhone, "Active Login SIM")
+        } else {
+            val subs = SimPhoneDetector.readActiveSimNumbers(context)
+            val matched = subs.firstOrNull { SimPhoneDetector.isOwnerSim(it.number) }
+            if (matched != null) {
+                evaluateSimNumber(matched.number, matched.carrierLabel)
+            } else {
+                simStatusMessage = "SIM ${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10} required in mobile for Owner Login"
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
@@ -244,19 +367,68 @@ private fun AdminPinGate(
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = if (isClaimed) {
-                "Enter your Owner PIN to manage workers, reviews, availability, and Hostinger sync."
-            } else {
-                "Create a private 4+ digit Owner PIN to secure your ApnoFix management dashboard."
-            },
+            text = "Only mobile with active Owner SIM (${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10}) can unlock this dashboard.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Surface(
+            color = if (isOwnerSimVerified) StatusAvailableBg else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (isOwnerSimVerified) Icons.Filled.VerifiedUser else Icons.Filled.SimCard,
+                    contentDescription = "Owner SIM Status",
+                    tint = if (isOwnerSimVerified) StatusAvailable else ApnoCobalt,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = simStatusMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isOwnerSimVerified) StatusAvailable else ApnoCobaltDark,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isOwnerSimVerified) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = "SIM Verified",
+                        tint = StatusAvailable,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        if (!isOwnerSimVerified) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = { triggerOwnerSimVerification() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("verify_owner_sim_button"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Filled.SimCard, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Verify Owner SIM (${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10})")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
 
         OutlinedTextField(
             value = pin,
             onValueChange = { pin = it; error = null },
+            enabled = isOwnerSimVerified,
             label = { Text(if (isClaimed) "Owner PIN" else "Choose Owner PIN") },
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -271,6 +443,7 @@ private fun AdminPinGate(
             OutlinedTextField(
                 value = confirmPin,
                 onValueChange = { confirmPin = it; error = null },
+                enabled = isOwnerSimVerified,
                 label = { Text("Confirm Owner PIN") },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -288,9 +461,13 @@ private fun AdminPinGate(
         Button(
             onClick = {
                 when {
+                    !isOwnerSimVerified -> {
+                        error = "First verify Owner SIM (${SimPhoneDetector.OWNER_REQUIRED_SIM_LAST10}) in this phone."
+                        triggerOwnerSimVerification()
+                    }
                     pin.trim().length < 4 -> error = "PIN must be at least 4 digits"
                     !isClaimed && pin != confirmPin -> error = "PINs do not match"
-                    else -> onSubmitPin(pin.trim())
+                    else -> onSubmitPin(pin.trim(), verifiedOwnerPhone)
                 }
             },
             modifier = Modifier
@@ -350,7 +527,7 @@ private fun AdminBookingsTab(
                             ) {
                                 Icon(Icons.Filled.DirectionsRun, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Dispatch & Ring Customer")
+                                Text("Dispatch (Alert Cust + Tech)")
                             }
                         }
                         if (booking.status == BookingStatus.DISPATCHED) {

@@ -17,6 +17,7 @@ import com.example.data.local.UserSession
 import com.example.data.local.WorkerAvailability
 import com.example.data.local.WorkerEntity
 import com.example.data.repository.ApnoFixRepository
+import com.example.sim.SimPhoneDetector
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -42,7 +43,16 @@ data class ApnoFixUiState(
 ) {
     val customerBookings: List<BookingEntity>
         get() = if (session.phone.isBlank()) emptyList()
-        else allBookings.filter { it.customerPhone == session.phone }
+        else allBookings.filter { SimPhoneDetector.isSamePhone(it.customerPhone, session.phone) }
+
+    val matchedTechnicianWorker: WorkerEntity?
+        get() = if (session.phone.isBlank()) null
+        else workers.firstOrNull { SimPhoneDetector.isSamePhone(it.phone, session.phone) }
+
+    val technicianAssignedBookings: List<BookingEntity>
+        get() = matchedTechnicianWorker?.let { worker ->
+            allBookings.filter { it.workerId == worker.id }
+        }.orEmpty()
 
     val isEligibleForNewCustomerOffer: Boolean
         get() = customerBookings.none { it.status != BookingStatus.CANCELLED }
@@ -205,15 +215,19 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun claimOrUnlockAdmin(pin: String, onSuccess: () -> Unit = {}) {
+    fun claimOrUnlockAdmin(
+        pin: String,
+        verifiedOwnerPhone: String,
+        onSuccess: () -> Unit = {}
+    ) {
         viewModelScope.launch {
-            val res = repository.claimOrVerifyAdminPin(pin)
+            val res = repository.claimOrVerifyAdminPin(pin, verifiedOwnerPhone)
             res.onSuccess {
                 isAdminUnlocked.value = true
-                statusMessage.value = "Owner Dashboard unlocked"
+                statusMessage.value = "Owner Dashboard unlocked (SIM 6367163229 verified)"
                 onSuccess()
             }.onFailure { err ->
-                statusMessage.value = err.message ?: "Incorrect PIN"
+                statusMessage.value = err.message ?: "Owner verification failed"
             }
         }
     }
@@ -226,7 +240,7 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val banner = repository.dispatchTechnician(booking)
             activeAlertBanner.value = banner
-            statusMessage.value = "Technician Visit Alert sent to ${booking.customerName}!"
+            statusMessage.value = "Dispatched! Alerts sent to ${booking.customerName} & ${booking.workerName}."
         }
     }
 
@@ -309,6 +323,18 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         val message = "Test Alert: Ramesh Kumar (Electrician) is arriving at your home!"
         alertManager.triggerCustomerVisitAlert(title, message)
         activeAlertBanner.value = InAppAlertBanner(isAdminAlert = false, title = title, message = message)
+    }
+
+    fun testTechnicianJobAlert() {
+        val title = "New Job Dispatched - ApnoFix"
+        val message = "Test Job Alert: Owner dispatched Customer booking in Nokhra Ward 4!"
+        alertManager.triggerTechnicianJobAlert(title, message)
+        activeAlertBanner.value = InAppAlertBanner(
+            isAdminAlert = false,
+            isTechnicianAlert = true,
+            title = title,
+            message = message
+        )
     }
 
     fun dismissAlertBanner() {

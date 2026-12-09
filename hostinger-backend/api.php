@@ -7,6 +7,13 @@
 declare(strict_types=1);
 require_once __DIR__ . '/config.php';
 
+const OWNER_REQUIRED_SIM_LAST10 = '6367163229';
+
+function normalizePhone10(string $raw): string {
+    $digits = preg_replace('/[^0-9]/', '', $raw) ?? '';
+    return strlen($digits) >= 10 ? substr($digits, -10) : $digits;
+}
+
 $action = $_GET['action'] ?? '';
 
 try {
@@ -19,14 +26,15 @@ try {
 
         case 'bootstrap':
             $phone = trim($_GET['phone'] ?? '');
+            $phone10 = normalizePhone10($phone);
             $workers = $pdo->query('SELECT * FROM workers ORDER BY FIELD(availability, "AVAILABLE", "BUSY", "OFFLINE"), rating DESC, id ASC')->fetchAll();
             $reviews = $pdo->query('SELECT * FROM reviews ORDER BY created_at DESC LIMIT 100')->fetchAll();
             $offer = $pdo->query('SELECT * FROM offers WHERE id = 1 LIMIT 1')->fetch();
 
             $bookings = [];
-            if ($phone !== '') {
-                $stmt = $pdo->prepare('SELECT * FROM bookings WHERE customer_phone = ? ORDER BY created_at DESC LIMIT 50');
-                $stmt->execute([$phone]);
+            if ($phone10 !== '') {
+                $stmt = $pdo->prepare('SELECT * FROM bookings WHERE RIGHT(REPLACE(REPLACE(customer_phone, " ", ""), "-", ""), 10) = ? ORDER BY created_at DESC LIMIT 50');
+                $stmt->execute([$phone10]);
                 $bookings = $stmt->fetchAll();
             }
 
@@ -84,8 +92,9 @@ try {
             }
 
             // Check if customer qualifies for New Customer Offer (0 previous non-cancelled bookings)
-            $countStmt = $pdo->prepare('SELECT COUNT(*) FROM bookings WHERE customer_phone = ? AND status != "CANCELLED"');
-            $countStmt->execute([$customerPhone]);
+            $custPhone10 = normalizePhone10($customerPhone);
+            $countStmt = $pdo->prepare('SELECT COUNT(*) FROM bookings WHERE RIGHT(REPLACE(REPLACE(customer_phone, " ", ""), "-", ""), 10) = ? AND status != "CANCELLED"');
+            $countStmt->execute([$custPhone10]);
             $priorCount = (int) $countStmt->fetchColumn();
 
             $appliedOfferCode = null;
@@ -143,6 +152,10 @@ try {
         case 'admin_claim_or_login':
             $body = getJsonBody();
             $pin = trim((string) ($body['pin'] ?? ''));
+            $ownerPhone10 = normalizePhone10((string) ($body['owner_phone'] ?? ''));
+            if ($ownerPhone10 !== OWNER_REQUIRED_SIM_LAST10) {
+                sendJson(['ok' => false, 'error' => 'Owner SIM 6367163229 is required on mobile to login'], 403);
+            }
             if (strlen($pin) < 4) {
                 sendJson(['ok' => false, 'error' => 'PIN must be at least 4 characters'], 400);
             }
@@ -189,19 +202,41 @@ try {
             $upd = $pdo->prepare('UPDATE bookings SET status = "DISPATCHED" WHERE id = ?');
             $upd->execute([$bookingId]);
 
-            // Queue Technician Visit Alert for Customer Phone
+            $custPhone10 = normalizePhone10((string) $booking['customer_phone']);
+
+            // 1. Queue Technician Visit Alert for Customer Phone
             $custTitle = 'Technician Visit Alert - ApnoFix';
             $custMsg = "Technician {$booking['worker_name']} is on the way to {$booking['customer_address']}!";
             $alertStmt = $pdo->prepare(
                 'INSERT INTO alerts (target_role, target_phone, title, message, booking_id) VALUES ("CUSTOMER", ?, ?, ?, ?)'
             );
-            $alertStmt->execute([$booking['customer_phone'], $custTitle, $custMsg, $bookingId]);
+            $alertStmt->execute([$custPhone10, $custTitle, $custMsg, $bookingId]);
 
             // Send Free Firebase Push Notification to Customer phone (if configured)
-            $tokStmt = $pdo->prepare('SELECT fcm_token FROM fcm_tokens WHERE role = "CUSTOMER" AND phone = ?');
-            $tokStmt->execute([$booking['customer_phone']]);
+            $tokStmt = $pdo->prepare('SELECT DISTINCT fcm_token FROM fcm_tokens WHERE RIGHT(REPLACE(REPLACE(phone, " ", ""), "-", ""), 10) = ?');
+            $tokStmt->execute([$custPhone10]);
             $custTokens = $tokStmt->fetchAll(PDO::FETCH_COLUMN);
             sendFcmPushToTokens($custTokens, 'CUSTOMER_VISIT', $custTitle, $custMsg);
+
+            // 2. Queue & Push Job Dispatch Alert to Technician Phone
+            $workerStmt = $pdo->prepare('SELECT name, phone FROM workers WHERE id = ? LIMIT 1');
+            $workerStmt->execute([(int) $booking['worker_id']]);
+            $workerRow = $workerStmt->fetch();
+            $workerPhone10 = $workerRow ? normalizePhone10((string) ($workerRow['phone'] ?? '')) : '';
+
+            if ($workerPhone10 !== '') {
+                $techTitle = 'New Job Dispatched - ApnoFix';
+                $techMsg = "Job #$bookingId: Visit {$booking['customer_name']} ({$booking['customer_phone']}) at {$booking['customer_address']} - {$booking['problem_note']}";
+                $techAlertStmt = $pdo->prepare(
+                    'INSERT INTO alerts (target_role, target_phone, title, message, booking_id) VALUES ("TECHNICIAN", ?, ?, ?, ?)'
+                );
+                $techAlertStmt->execute([$workerPhone10, $techTitle, $techMsg, $bookingId]);
+
+                $techTokStmt = $pdo->prepare('SELECT DISTINCT fcm_token FROM fcm_tokens WHERE RIGHT(REPLACE(REPLACE(phone, " ", ""), "-", ""), 10) = ?');
+                $techTokStmt->execute([$workerPhone10]);
+                $techTokens = $techTokStmt->fetchAll(PDO::FETCH_COLUMN);
+                sendFcmPushToTokens($techTokens, 'TECHNICIAN_JOB', $techTitle, $techMsg);
+            }
 
             sendJson(['ok' => true]);
             break;
@@ -337,10 +372,10 @@ try {
         case 'register_fcm_token':
             $body = getJsonBody();
             $role = strtoupper(trim((string) ($body['role'] ?? 'CUSTOMER')));
-            if (!in_array($role, ['ADMIN', 'CUSTOMER'], true)) {
+            if (!in_array($role, ['ADMIN', 'CUSTOMER', 'TECHNICIAN'], true)) {
                 $role = 'CUSTOMER';
             }
-            $phone = preg_replace('/[^0-9+]/', '', (string) ($body['phone'] ?? ''));
+            $phone = normalizePhone10((string) ($body['phone'] ?? ''));
             $fcmToken = trim((string) ($body['fcm_token'] ?? ''));
             if ($fcmToken === '') {
                 sendJson(['ok' => false, 'error' => 'Missing FCM token'], 400);
@@ -355,17 +390,23 @@ try {
 
         case 'poll_alerts':
             $role = strtoupper(trim((string) ($_GET['role'] ?? 'CUSTOMER')));
-            $phone = preg_replace('/[^0-9+]/', '', (string) ($_GET['phone'] ?? ''));
+            $phone10 = normalizePhone10((string) ($_GET['phone'] ?? ''));
 
             if ($role === 'ADMIN') {
                 requireAdminAuth($pdo);
                 $rows = $pdo->query('SELECT * FROM alerts WHERE target_role = "ADMIN" AND is_delivered = 0 ORDER BY created_at ASC LIMIT 10')->fetchAll();
             } else {
-                if ($phone === '') {
+                if ($phone10 === '') {
                     sendJson(['ok' => true, 'alerts' => []]);
                 }
-                $stmt = $pdo->prepare('SELECT * FROM alerts WHERE target_role = "CUSTOMER" AND target_phone = ? AND is_delivered = 0 ORDER BY created_at ASC LIMIT 10');
-                $stmt->execute([$phone]);
+                $stmt = $pdo->prepare(
+                    'SELECT * FROM alerts
+                     WHERE target_role IN ("CUSTOMER", "TECHNICIAN")
+                       AND RIGHT(REPLACE(REPLACE(COALESCE(target_phone, ""), " ", ""), "-", ""), 10) = ?
+                       AND is_delivered = 0
+                     ORDER BY created_at ASC LIMIT 10'
+                );
+                $stmt->execute([$phone10]);
                 $rows = $stmt->fetchAll();
             }
 

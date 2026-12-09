@@ -46,10 +46,16 @@ class ApnoFixMessagingService : FirebaseMessagingService() {
         val title = message.notification?.title ?: message.data["title"] ?: "ApnoFix Alert"
         val body = message.notification?.body ?: message.data["body"] ?: "You have a new ApnoFix update."
 
-        if (type.equals("ADMIN_BOOKING", ignoreCase = true)) {
-            alertManager.triggerAdminBookingAlert(title, body)
-        } else {
-            alertManager.triggerCustomerVisitAlert(title, body)
+        when {
+            type.equals("ADMIN_BOOKING", ignoreCase = true) -> {
+                alertManager.triggerAdminBookingAlert(title, body)
+            }
+            type.equals("TECHNICIAN_JOB", ignoreCase = true) -> {
+                alertManager.triggerTechnicianJobAlert(title, body)
+            }
+            else -> {
+                alertManager.triggerCustomerVisitAlert(title, body)
+            }
         }
     }
 
