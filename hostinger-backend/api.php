@@ -14,10 +14,94 @@ function normalizePhone10(string $raw): string {
     return strlen($digits) >= 10 ? substr($digits, -10) : $digits;
 }
 
+function ensureSalonSchema(PDO $pdo): void {
+    static $checked = false;
+    if ($checked) {
+        return;
+    }
+    $checked = true;
+    try {
+        $hasSalonTable = $pdo->query("SHOW TABLES LIKE 'salon_workers'")->fetchColumn();
+        if (!$hasSalonTable) {
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS salon_workers (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    worker_code VARCHAR(32) NOT NULL UNIQUE,
+                    passcode VARCHAR(32) NOT NULL,
+                    shop_name VARCHAR(160) NOT NULL,
+                    barber_name VARCHAR(120) NOT NULL,
+                    village_area VARCHAR(160) NOT NULL,
+                    phone VARCHAR(20) NOT NULL,
+                    availability ENUM('AVAILABLE', 'BUSY', 'OFFLINE') NOT NULL DEFAULT 'AVAILABLE',
+                    open_start_minute INT NOT NULL DEFAULT 480,
+                    close_end_minute INT NOT NULL DEFAULT 1200,
+                    slot_duration_minutes INT NOT NULL DEFAULT 20,
+                    blocked_slot_keys TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            ");
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS salon_services (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    salon_worker_id INT NOT NULL,
+                    name VARCHAR(120) NOT NULL,
+                    price_inr INT NOT NULL DEFAULT 60,
+                    duration_minutes INT NOT NULL DEFAULT 20,
+                    is_active TINYINT(1) NOT NULL DEFAULT 1,
+                    CONSTRAINT fk_salon_services_worker FOREIGN KEY (salon_worker_id) REFERENCES salon_workers(id) ON DELETE CASCADE
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            ");
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS salon_bookings (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    salon_worker_id INT NOT NULL,
+                    salon_worker_name VARCHAR(160) NOT NULL,
+                    salon_worker_phone VARCHAR(20) NOT NULL DEFAULT '',
+                    customer_name VARCHAR(120) NOT NULL,
+                    customer_phone VARCHAR(20) NOT NULL,
+                    customer_address TEXT NOT NULL,
+                    service_names TEXT NOT NULL,
+                    total_price_inr INT NOT NULL DEFAULT 60,
+                    date_key VARCHAR(16) NOT NULL,
+                    slot_start_minute INT NOT NULL,
+                    slot_label VARCHAR(40) NOT NULL,
+                    slot_epoch_millis BIGINT NOT NULL DEFAULT 0,
+                    status ENUM('PENDING', 'DISPATCHED', 'COMPLETED', 'CANCELLED') NOT NULL DEFAULT 'PENDING',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            ");
+            $pdo->exec("
+                INSERT IGNORE INTO salon_workers (id, worker_code, passcode, shop_name, barber_name, village_area, phone, availability, open_start_minute, close_end_minute, slot_duration_minutes, blocked_slot_keys)
+                VALUES (1, 'SALON01', '1234', 'ApnoFix Royal Hair Salon', 'Pawan Sen (Master Barber)', 'Nokhra Main Market', '9829554433', 'AVAILABLE', 480, 1200, 20, '')
+            ");
+            $svcCount = (int) $pdo->query('SELECT COUNT(*) FROM salon_services WHERE salon_worker_id = 1')->fetchColumn();
+            if ($svcCount === 0) {
+                $pdo->exec("
+                    INSERT INTO salon_services (salon_worker_id, name, price_inr, duration_minutes, is_active) VALUES
+                    (1, 'Hair Cutting', 60, 20, 1),
+                    (1, 'Shaving / Beard Trim', 40, 20, 1),
+                    (1, 'Cutting + Shaving Combo', 90, 20, 1),
+                    (1, 'Facial / Glow Cleanup', 200, 20, 1),
+                    (1, 'Head Oil Massage', 50, 20, 1),
+                    (1, 'Hair Color / Dye', 150, 20, 1)
+                ");
+            }
+            try {
+                $pdo->exec("ALTER TABLE alerts MODIFY COLUMN target_role ENUM('ADMIN', 'CUSTOMER', 'TECHNICIAN', 'SALON_WORKER', 'SALON_REMINDER') NOT NULL");
+                $pdo->exec("ALTER TABLE fcm_tokens MODIFY COLUMN role ENUM('ADMIN', 'CUSTOMER', 'TECHNICIAN', 'SALON_WORKER', 'SALON_REMINDER') NOT NULL");
+            } catch (Throwable $ignored) {
+            }
+        }
+    } catch (Throwable $ignored) {
+    }
+}
+
 $action = $_GET['action'] ?? '';
 
 try {
     $pdo = getDb();
+    ensureSalonSchema($pdo);
 
     switch ($action) {
         case 'health':
@@ -450,7 +534,9 @@ try {
                 $tokStmt->execute([$workerPhone10]);
                 $workerTokens = $tokStmt->fetchAll(PDO::FETCH_COLUMN);
                 sendFcmPushToTokens($workerTokens, 'SALON_WORKER', $workerTitle, $workerMsg);
-                sendOptionalSms($workerPhone10, $workerMsg);
+                if (function_exists('sendOptionalSms')) {
+                    sendOptionalSms($workerPhone10, $workerMsg);
+                }
             }
 
             sendJson(['ok' => true, 'booking_id' => $salonBookingId]);
