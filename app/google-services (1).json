@@ -1,0 +1,68 @@
+{
+  "project_info": {
+    "project_number": "943830358079",
+    "project_id": "apnofix",
+    "storage_bucket": "apnofix.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:943830358079:android:9ed69f72eac7dc8a85c08a",
+        "android_client_info": {
+          "package_name": "com.aistudio.apnofix.nokhra"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "943830358079-rpnqg71b78s6588ekm92ubkrg5p19ob3.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC6h0QTRz_T_gfoc1aju8vcnL4ru03-2fk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "943830358079-rpnqg71b78s6588ekm92ubkrg5p19ob3.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:943830358079:android:f9c98a866524430085c08a",
+        "android_client_info": {
+          "package_name": "com.aistudio.apnofix.vrmkqp"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "943830358079-rpnqg71b78s6588ekm92ubkrg5p19ob3.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC6h0QTRz_T_gfoc1aju8vcnL4ru03-2fk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "943830358079-rpnqg71b78s6588ekm92ubkrg5p19ob3.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
