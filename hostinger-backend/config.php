@@ -14,6 +14,9 @@ define('DB_PASS', getenv('APNOFIX_DB_PASS') ?: 'YOUR_HOSTINGER_DB_PASSWORD');
 // Optional: Path to your Firebase Service Account JSON (keep OUTSIDE public_html if possible, e.g. dirname(__DIR__, 2) . '/firebase-service-account.json')
 define('FIREBASE_SERVICE_ACCOUNT_PATH', getenv('APNOFIX_FIREBASE_SA_PATH') ?: dirname(__DIR__, 2) . '/firebase-service-account.json');
 
+// Optional: Webhook URL (e.g. Fast2SMS / MSG91 proxy) to send automated SMS for Salon Worker & 5-min reminders
+define('SMS_WEBHOOK_URL', getenv('APNOFIX_SMS_WEBHOOK_URL') ?: '');
+
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 
@@ -144,4 +147,23 @@ function sendFcmPushToTokens(array $tokens, string $alertType, string $title, st
         curl_exec($ch);
         curl_close($ch);
     }
+}
+
+function sendOptionalSms(string $phone10, string $message): void {
+    if (SMS_WEBHOOK_URL === '' || $phone10 === '' || $message === '') {
+        return;
+    }
+    $ch = curl_init(SMS_WEBHOOK_URL);
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 5,
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+        CURLOPT_POSTFIELDS => json_encode([
+            'phone' => $phone10,
+            'message' => $message,
+        ]),
+    ]);
+    curl_exec($ch);
+    curl_close($ch);
 }

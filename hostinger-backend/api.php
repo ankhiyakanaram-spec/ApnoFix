@@ -38,6 +38,10 @@ try {
                 $bookings = $stmt->fetchAll();
             }
 
+            $salonWorkers = $pdo->query('SELECT * FROM salon_workers ORDER BY id ASC')->fetchAll();
+            $salonServices = $pdo->query('SELECT * FROM salon_services ORDER BY id ASC')->fetchAll();
+            $salonBookings = $pdo->query('SELECT * FROM salon_bookings ORDER BY created_at DESC LIMIT 200')->fetchAll();
+
             $adminClaimedStmt = $pdo->prepare('SELECT setting_key FROM admin_settings WHERE setting_key = ? LIMIT 1');
             $adminClaimedStmt->execute(['admin_pin_hash']);
             $adminClaimed = (bool) $adminClaimedStmt->fetch();
@@ -48,6 +52,9 @@ try {
                 'reviews' => $reviews,
                 'offer' => $offer ?: null,
                 'bookings' => $bookings,
+                'salon_workers' => $salonWorkers,
+                'salon_services' => $salonServices,
+                'salon_bookings' => $salonBookings,
                 'adminClaimed' => $adminClaimed,
             ]);
             break;
@@ -369,10 +376,216 @@ try {
             sendJson(['ok' => true]);
             break;
 
+        case 'create_salon_booking':
+            $body = getJsonBody();
+            $salonWorkerId = (int) ($body['salon_worker_id'] ?? 0);
+            $salonWorkerName = trim((string) ($body['salon_worker_name'] ?? ''));
+            $salonWorkerPhone = preg_replace('/[^0-9+]/', '', (string) ($body['salon_worker_phone'] ?? ''));
+            $customerName = trim((string) ($body['customer_name'] ?? ''));
+            $customerPhone = preg_replace('/[^0-9+]/', '', (string) ($body['customer_phone'] ?? ''));
+            $customerAddress = trim((string) ($body['customer_address'] ?? ''));
+            $serviceNames = trim((string) ($body['service_names'] ?? ''));
+            $totalPriceInr = max(0, (int) ($body['total_price_inr'] ?? 60));
+            $dateKey = trim((string) ($body['date_key'] ?? ''));
+            $slotStartMinute = (int) ($body['slot_start_minute'] ?? 0);
+            $slotLabel = trim((string) ($body['slot_label'] ?? ''));
+            $slotEpochMillis = (int) ($body['slot_epoch_millis'] ?? 0);
+
+            if ($salonWorkerId <= 0 || $customerName === '' || strlen($customerPhone) < 10 || $dateKey === '' || $slotLabel === '') {
+                sendJson(['ok' => false, 'error' => 'Missing salon slot booking fields'], 400);
+            }
+
+            // Ensure slot is not already booked
+            $checkStmt = $pdo->prepare(
+                'SELECT COUNT(*) FROM salon_bookings WHERE salon_worker_id = ? AND date_key = ? AND slot_start_minute = ? AND status != "CANCELLED"'
+            );
+            $checkStmt->execute([$salonWorkerId, $dateKey, $slotStartMinute]);
+            if ((int) $checkStmt->fetchColumn() > 0) {
+                sendJson(['ok' => false, 'error' => 'Slot already booked'], 409);
+            }
+
+            $swStmt = $pdo->prepare('SELECT * FROM salon_workers WHERE id = ? LIMIT 1');
+            $swStmt->execute([$salonWorkerId]);
+            $swRow = $swStmt->fetch();
+            if ($swRow) {
+                if ($salonWorkerName === '') {
+                    $salonWorkerName = $swRow['shop_name'] . ' (' . $swRow['barber_name'] . ')';
+                }
+                if ($salonWorkerPhone === '') {
+                    $salonWorkerPhone = (string) $swRow['phone'];
+                }
+            }
+
+            $insStmt = $pdo->prepare(
+                'INSERT INTO salon_bookings (salon_worker_id, salon_worker_name, salon_worker_phone, customer_name, customer_phone, customer_address, service_names, total_price_inr, date_key, slot_start_minute, slot_label, slot_epoch_millis, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "PENDING")'
+            );
+            $insStmt->execute([
+                $salonWorkerId,
+                $salonWorkerName,
+                $salonWorkerPhone,
+                $customerName,
+                $customerPhone,
+                $customerAddress,
+                $serviceNames,
+                $totalPriceInr,
+                $dateKey,
+                $slotStartMinute,
+                $slotLabel,
+                $slotEpochMillis,
+            ]);
+            $salonBookingId = (int) $pdo->lastInsertId();
+
+            // IMPORTANT: Send Salon booking alert + push + optional SMS ONLY to Salon Worker (NEVER to Owner!)
+            $workerPhone10 = normalizePhone10($salonWorkerPhone);
+            if ($workerPhone10 !== '') {
+                $workerTitle = 'New Salon Slot Booked - ApnoFix';
+                $workerMsg = "$customerName ($customerPhone) booked $slotLabel on $dateKey: $serviceNames (Rs.$totalPriceInr)";
+                $aStmt = $pdo->prepare(
+                    'INSERT INTO alerts (target_role, target_phone, title, message, booking_id) VALUES ("SALON_WORKER", ?, ?, ?, ?)'
+                );
+                $aStmt->execute([$workerPhone10, $workerTitle, $workerMsg, $salonBookingId]);
+
+                $tokStmt = $pdo->prepare('SELECT DISTINCT fcm_token FROM fcm_tokens WHERE RIGHT(REPLACE(REPLACE(phone, " ", ""), "-", ""), 10) = ?');
+                $tokStmt->execute([$workerPhone10]);
+                $workerTokens = $tokStmt->fetchAll(PDO::FETCH_COLUMN);
+                sendFcmPushToTokens($workerTokens, 'SALON_WORKER', $workerTitle, $workerMsg);
+                sendOptionalSms($workerPhone10, $workerMsg);
+            }
+
+            sendJson(['ok' => true, 'booking_id' => $salonBookingId]);
+            break;
+
+        case 'salon_worker_update':
+            $body = getJsonBody();
+            $workerCode = strtoupper(trim((string) ($body['worker_code'] ?? '')));
+            $passcode = trim((string) ($body['passcode'] ?? ''));
+
+            $wStmt = $pdo->prepare('SELECT * FROM salon_workers WHERE UPPER(worker_code) = ? AND passcode = ? LIMIT 1');
+            $wStmt->execute([$workerCode, $passcode]);
+            $sw = $wStmt->fetch();
+            if (!$sw) {
+                sendJson(['ok' => false, 'error' => 'Invalid Salon Worker ID or passcode'], 403);
+            }
+            $swId = (int) $sw['id'];
+
+            if (isset($body['availability']) || isset($body['open_start_minute']) || isset($body['close_end_minute']) || isset($body['slot_duration_minutes']) || isset($body['blocked_slot_keys'])) {
+                $availability = (string) ($body['availability'] ?? $sw['availability']);
+                if (!in_array($availability, ['AVAILABLE', 'BUSY', 'OFFLINE'], true)) {
+                    $availability = $sw['availability'];
+                }
+                $openStart = (int) ($body['open_start_minute'] ?? $sw['open_start_minute']);
+                $closeEnd = (int) ($body['close_end_minute'] ?? $sw['close_end_minute']);
+                $slotMins = max(10, min(60, (int) ($body['slot_duration_minutes'] ?? $sw['slot_duration_minutes'])));
+                $blocked = (string) ($body['blocked_slot_keys'] ?? $sw['blocked_slot_keys']);
+
+                $upd = $pdo->prepare(
+                    'UPDATE salon_workers SET availability=?, open_start_minute=?, close_end_minute=?, slot_duration_minutes=?, blocked_slot_keys=? WHERE id=?'
+                );
+                $upd->execute([$availability, $openStart, $closeEnd, $slotMins, $blocked, $swId]);
+            }
+
+            if (isset($body['service_name'])) {
+                $sId = (int) ($body['service_id'] ?? 0);
+                $sName = trim((string) $body['service_name']);
+                $sPrice = max(0, (int) ($body['service_price_inr'] ?? 50));
+                $sDur = max(5, (int) ($body['service_duration_minutes'] ?? 20));
+                $sActive = !isset($body['service_is_active']) || !empty($body['service_is_active']) ? 1 : 0;
+                if ($sName !== '') {
+                    if ($sId > 0) {
+                        $sUpd = $pdo->prepare('UPDATE salon_services SET name=?, price_inr=?, duration_minutes=?, is_active=? WHERE id=? AND salon_worker_id=?');
+                        $sUpd->execute([$sName, $sPrice, $sDur, $sActive, $sId, $swId]);
+                    } else {
+                        $sIns = $pdo->prepare('INSERT INTO salon_services (salon_worker_id, name, price_inr, duration_minutes, is_active) VALUES (?, ?, ?, ?, ?)');
+                        $sIns->execute([$swId, $sName, $sPrice, $sDur, $sActive]);
+                    }
+                }
+            }
+
+            if (isset($body['delete_service_id'])) {
+                $delId = (int) $body['delete_service_id'];
+                $dStmt = $pdo->prepare('DELETE FROM salon_services WHERE id = ? AND salon_worker_id = ?');
+                $dStmt->execute([$delId, $swId]);
+            }
+
+            sendJson(['ok' => true]);
+            break;
+
+        case 'salon_worker_booking_status':
+            $body = getJsonBody();
+            $bookingId = (int) ($body['booking_id'] ?? 0);
+            $status = (string) ($body['status'] ?? '');
+            if (!in_array($status, ['PENDING', 'DISPATCHED', 'COMPLETED', 'CANCELLED'], true)) {
+                sendJson(['ok' => false, 'error' => 'Invalid booking status'], 400);
+            }
+            $workerCode = strtoupper(trim((string) ($body['worker_code'] ?? '')));
+            $passcode = trim((string) ($body['passcode'] ?? ''));
+            if ($status !== 'CANCELLED') {
+                $wStmt = $pdo->prepare('SELECT id FROM salon_workers WHERE UPPER(worker_code) = ? AND passcode = ? LIMIT 1');
+                $wStmt->execute([$workerCode, $passcode]);
+                if (!$wStmt->fetch()) {
+                    sendJson(['ok' => false, 'error' => 'Salon Worker authorization required'], 403);
+                }
+            }
+            $upd = $pdo->prepare('UPDATE salon_bookings SET status = ? WHERE id = ?');
+            $upd->execute([$status, $bookingId]);
+            sendJson(['ok' => true]);
+            break;
+
+        case 'admin_save_salon_worker':
+            requireAdminAuth($pdo);
+            $body = getJsonBody();
+            $id = (int) ($body['id'] ?? 0);
+            $workerCode = strtoupper(trim((string) ($body['worker_code'] ?? '')));
+            $passcode = trim((string) ($body['passcode'] ?? '1234'));
+            $shopName = trim((string) ($body['shop_name'] ?? 'ApnoFix Hair Salon'));
+            $barberName = trim((string) ($body['barber_name'] ?? ''));
+            $villageArea = trim((string) ($body['village_area'] ?? 'Nokhra'));
+            $phone = preg_replace('/[^0-9+]/', '', (string) ($body['phone'] ?? ''));
+            $availability = (string) ($body['availability'] ?? 'AVAILABLE');
+            $openStart = (int) ($body['open_start_minute'] ?? 480);
+            $closeEnd = (int) ($body['close_end_minute'] ?? 1200);
+            $slotMins = max(10, min(60, (int) ($body['slot_duration_minutes'] ?? 20)));
+
+            if ($workerCode === '' || $barberName === '') {
+                sendJson(['ok' => false, 'error' => 'Worker ID and name are required'], 400);
+            }
+            if (!in_array($availability, ['AVAILABLE', 'BUSY', 'OFFLINE'], true)) {
+                $availability = 'AVAILABLE';
+            }
+
+            if ($id > 0) {
+                $stmt = $pdo->prepare(
+                    'UPDATE salon_workers SET worker_code=?, passcode=?, shop_name=?, barber_name=?, village_area=?, phone=?, availability=?, open_start_minute=?, close_end_minute=?, slot_duration_minutes=? WHERE id=?'
+                );
+                $stmt->execute([$workerCode, $passcode, $shopName, $barberName, $villageArea, $phone, $availability, $openStart, $closeEnd, $slotMins, $id]);
+            } else {
+                $stmt = $pdo->prepare(
+                    'INSERT INTO salon_workers (worker_code, passcode, shop_name, barber_name, village_area, phone, availability, open_start_minute, close_end_minute, slot_duration_minutes, blocked_slot_keys) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "")'
+                );
+                $stmt->execute([$workerCode, $passcode, $shopName, $barberName, $villageArea, $phone, $availability, $openStart, $closeEnd, $slotMins]);
+                $id = (int) $pdo->lastInsertId();
+                $seedSvc = $pdo->prepare('INSERT INTO salon_services (salon_worker_id, name, price_inr, duration_minutes, is_active) VALUES (?, ?, ?, 20, 1)');
+                $seedSvc->execute([$id, 'Hair Cutting', 60]);
+                $seedSvc->execute([$id, 'Shaving / Beard Trim', 40]);
+                $seedSvc->execute([$id, 'Facial / Cleanup', 180]);
+            }
+            sendJson(['ok' => true, 'id' => $id]);
+            break;
+
+        case 'admin_delete_salon_worker':
+            requireAdminAuth($pdo);
+            $body = getJsonBody();
+            $id = (int) ($body['id'] ?? 0);
+            $stmt = $pdo->prepare('DELETE FROM salon_workers WHERE id = ?');
+            $stmt->execute([$id]);
+            sendJson(['ok' => true]);
+            break;
+
         case 'register_fcm_token':
             $body = getJsonBody();
             $role = strtoupper(trim((string) ($body['role'] ?? 'CUSTOMER')));
-            if (!in_array($role, ['ADMIN', 'CUSTOMER', 'TECHNICIAN'], true)) {
+            if (!in_array($role, ['ADMIN', 'CUSTOMER', 'TECHNICIAN', 'SALON_WORKER', 'SALON_REMINDER'], true)) {
                 $role = 'CUSTOMER';
             }
             $phone = normalizePhone10((string) ($body['phone'] ?? ''));
@@ -401,7 +614,7 @@ try {
                 }
                 $stmt = $pdo->prepare(
                     'SELECT * FROM alerts
-                     WHERE target_role IN ("CUSTOMER", "TECHNICIAN")
+                     WHERE target_role IN ("CUSTOMER", "TECHNICIAN", "SALON_WORKER", "SALON_REMINDER")
                        AND RIGHT(REPLACE(REPLACE(COALESCE(target_phone, ""), " ", ""), "-", ""), 10) = ?
                        AND is_delivered = 0
                      ORDER BY created_at ASC LIMIT 10'

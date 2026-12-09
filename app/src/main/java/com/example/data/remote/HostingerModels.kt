@@ -74,12 +74,56 @@ data class RemoteAlertDto(
     @Json(name = "booking_id") val bookingId: Int? = null
 )
 
+data class RemoteSalonWorkerDto(
+    val id: Int,
+    @Json(name = "worker_code") val workerCode: String,
+    val passcode: String = "",
+    @Json(name = "shop_name") val shopName: String,
+    @Json(name = "barber_name") val barberName: String,
+    @Json(name = "village_area") val villageArea: String,
+    val phone: String,
+    val availability: String = "AVAILABLE",
+    @Json(name = "open_start_minute") val openStartMinute: Int = 480,
+    @Json(name = "close_end_minute") val closeEndMinute: Int = 1200,
+    @Json(name = "slot_duration_minutes") val slotDurationMinutes: Int = 20,
+    @Json(name = "blocked_slot_keys") val blockedSlotKeys: String = ""
+)
+
+data class RemoteSalonServiceDto(
+    val id: Int,
+    @Json(name = "salon_worker_id") val salonWorkerId: Int,
+    val name: String,
+    @Json(name = "price_inr") val priceInr: Int,
+    @Json(name = "duration_minutes") val durationMinutes: Int = 20,
+    @Json(name = "is_active") val isActive: Int = 1
+)
+
+data class RemoteSalonBookingDto(
+    val id: Int,
+    @Json(name = "salon_worker_id") val salonWorkerId: Int,
+    @Json(name = "salon_worker_name") val salonWorkerName: String,
+    @Json(name = "salon_worker_phone") val salonWorkerPhone: String = "",
+    @Json(name = "customer_name") val customerName: String,
+    @Json(name = "customer_phone") val customerPhone: String,
+    @Json(name = "customer_address") val customerAddress: String,
+    @Json(name = "service_names") val serviceNames: String,
+    @Json(name = "total_price_inr") val totalPriceInr: Int,
+    @Json(name = "date_key") val dateKey: String,
+    @Json(name = "slot_start_minute") val slotStartMinute: Int,
+    @Json(name = "slot_label") val slotLabel: String,
+    @Json(name = "slot_epoch_millis") val slotEpochMillis: Long,
+    val status: String = "PENDING"
+)
+
 data class BootstrapResponse(
     val ok: Boolean = false,
     val workers: List<RemoteWorkerDto> = emptyList(),
     val reviews: List<RemoteReviewDto> = emptyList(),
     val offer: RemoteOfferDto? = null,
     val bookings: List<RemoteBookingDto> = emptyList(),
+    @Json(name = "salon_workers") val salonWorkers: List<RemoteSalonWorkerDto> = emptyList(),
+    @Json(name = "salon_services") val salonServices: List<RemoteSalonServiceDto> = emptyList(),
+    @Json(name = "salon_bookings") val salonBookings: List<RemoteSalonBookingDto> = emptyList(),
     val error: String? = null
 )
 

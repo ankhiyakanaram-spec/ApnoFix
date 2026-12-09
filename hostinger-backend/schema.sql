@@ -69,9 +69,55 @@ CREATE TABLE IF NOT EXISTS bookings (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Hair Salon Workers (Owner creates Worker ID & Passcode; Worker controls slots, timing & rates)
+CREATE TABLE IF NOT EXISTS salon_workers (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    worker_code VARCHAR(32) NOT NULL UNIQUE,
+    passcode VARCHAR(32) NOT NULL,
+    shop_name VARCHAR(160) NOT NULL,
+    barber_name VARCHAR(120) NOT NULL,
+    village_area VARCHAR(160) NOT NULL,
+    phone VARCHAR(20) NOT NULL,
+    availability ENUM('AVAILABLE', 'BUSY', 'OFFLINE') NOT NULL DEFAULT 'AVAILABLE',
+    open_start_minute INT NOT NULL DEFAULT 480,
+    close_end_minute INT NOT NULL DEFAULT 1200,
+    slot_duration_minutes INT NOT NULL DEFAULT 20,
+    blocked_slot_keys TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS salon_services (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    salon_worker_id INT NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    price_inr INT NOT NULL DEFAULT 60,
+    duration_minutes INT NOT NULL DEFAULT 20,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    CONSTRAINT fk_salon_services_worker FOREIGN KEY (salon_worker_id) REFERENCES salon_workers(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS salon_bookings (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    salon_worker_id INT NOT NULL,
+    salon_worker_name VARCHAR(160) NOT NULL,
+    salon_worker_phone VARCHAR(20) NOT NULL DEFAULT '',
+    customer_name VARCHAR(120) NOT NULL,
+    customer_phone VARCHAR(20) NOT NULL,
+    customer_address TEXT NOT NULL,
+    service_names TEXT NOT NULL,
+    total_price_inr INT NOT NULL DEFAULT 60,
+    date_key VARCHAR(16) NOT NULL,
+    slot_start_minute INT NOT NULL,
+    slot_label VARCHAR(40) NOT NULL,
+    slot_epoch_millis BIGINT NOT NULL DEFAULT 0,
+    status ENUM('PENDING', 'DISPATCHED', 'COMPLETED', 'CANCELLED') NOT NULL DEFAULT 'PENDING',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS alerts (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    target_role ENUM('ADMIN', 'CUSTOMER', 'TECHNICIAN') NOT NULL,
+    target_role ENUM('ADMIN', 'CUSTOMER', 'TECHNICIAN', 'SALON_WORKER', 'SALON_REMINDER') NOT NULL,
     target_phone VARCHAR(20) DEFAULT NULL,
     title VARCHAR(160) NOT NULL,
     message TEXT NOT NULL,
@@ -93,7 +139,7 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
 
 CREATE TABLE IF NOT EXISTS fcm_tokens (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    role ENUM('ADMIN', 'CUSTOMER', 'TECHNICIAN') NOT NULL,
+    role ENUM('ADMIN', 'CUSTOMER', 'TECHNICIAN', 'SALON_WORKER', 'SALON_REMINDER') NOT NULL,
     phone VARCHAR(20) NOT NULL DEFAULT '',
     fcm_token VARCHAR(512) NOT NULL UNIQUE,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP

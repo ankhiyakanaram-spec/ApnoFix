@@ -11,6 +11,9 @@ import com.example.data.local.BookingEntity
 import com.example.data.local.BookingStatus
 import com.example.data.local.OfferEntity
 import com.example.data.local.ReviewEntity
+import com.example.data.local.SalonBookingEntity
+import com.example.data.local.SalonServiceItemEntity
+import com.example.data.local.SalonWorkerEntity
 import com.example.data.local.ServiceCategory
 import com.example.data.local.SessionPreferences
 import com.example.data.local.UserSession
@@ -33,6 +36,9 @@ data class ApnoFixUiState(
     val reviews: List<ReviewEntity> = emptyList(),
     val offer: OfferEntity? = null,
     val allBookings: List<BookingEntity> = emptyList(),
+    val salonWorkers: List<SalonWorkerEntity> = emptyList(),
+    val salonServices: List<SalonServiceItemEntity> = emptyList(),
+    val salonBookings: List<SalonBookingEntity> = emptyList(),
     val selectedCategory: ServiceCategory? = null,
     val onlyAvailable: Boolean = false,
     val searchQuery: String = "",
@@ -44,6 +50,14 @@ data class ApnoFixUiState(
     val customerBookings: List<BookingEntity>
         get() = if (session.phone.isBlank()) emptyList()
         else allBookings.filter { SimPhoneDetector.isSamePhone(it.customerPhone, session.phone) }
+
+    val customerSalonBookings: List<SalonBookingEntity>
+        get() = if (session.phone.isBlank()) emptyList()
+        else salonBookings.filter { SimPhoneDetector.isSamePhone(it.customerPhone, session.phone) }
+
+    val loggedInSalonWorker: SalonWorkerEntity?
+        get() = if (session.activeSalonWorkerId <= 0) null
+        else salonWorkers.firstOrNull { it.id == session.activeSalonWorkerId }
 
     val matchedTechnicianWorker: WorkerEntity?
         get() = if (session.phone.isBlank()) null
@@ -73,6 +87,7 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
 
     private val alertManager = ApnoFixAlertManager(application)
     private val repository = ApnoFixRepository(
+        appContext = application,
         dao = ApnoFixDatabase.getInstance(application).dao(),
         prefs = SessionPreferences(application),
         alertManager = alertManager
@@ -103,33 +118,39 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         TransientTriple(banner, msg, busy)
     }
 
-    val uiState: StateFlow<ApnoFixUiState> = combine(
+    private val salonState = combine(
+        repository.salonWorkersFlow,
+        repository.salonServicesFlow,
+        repository.salonBookingsFlow
+    ) { sw, ss, sb ->
+        SalonTriple(sw, ss, sb)
+    }
+
+    private val coreDataState = combine(
         repository.sessionFlow,
         repository.workersFlow,
         repository.reviewsFlow,
         repository.offerFlow,
-        repository.allBookingsFlow,
+        repository.allBookingsFlow
+    ) { session, workers, reviews, offer, bookings ->
+        CoreDataQuint(session, workers, reviews, offer, bookings)
+    }
+
+    val uiState: StateFlow<ApnoFixUiState> = combine(
+        coreDataState,
+        salonState,
         filterState,
         transientState
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
-        val session = values[0] as UserSession
-        @Suppress("UNCHECKED_CAST")
-        val workers = values[1] as List<WorkerEntity>
-        @Suppress("UNCHECKED_CAST")
-        val reviews = values[2] as List<ReviewEntity>
-        val offer = values[3] as OfferEntity?
-        @Suppress("UNCHECKED_CAST")
-        val bookings = values[4] as List<BookingEntity>
-        val filter = values[5] as FilterQuad
-        val transient = values[6] as TransientTriple
-
+    ) { core, salon, filter, transient ->
         ApnoFixUiState(
-            session = session,
-            workers = workers,
-            reviews = reviews,
-            offer = offer,
-            allBookings = bookings,
+            session = core.session,
+            workers = core.workers,
+            reviews = core.reviews,
+            offer = core.offer,
+            allBookings = core.bookings,
+            salonWorkers = salon.workers,
+            salonServices = salon.services,
+            salonBookings = salon.bookings,
             selectedCategory = filter.category,
             onlyAvailable = filter.onlyAvailable,
             searchQuery = filter.searchQuery,
@@ -311,6 +332,102 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // ==================== HAIR SALON ACTIONS ====================
+
+    fun createSalonBooking(
+        worker: SalonWorkerEntity,
+        selectedServices: List<SalonServiceItemEntity>,
+        dateKey: String,
+        slotStartMinute: Int,
+        slotLabel: String,
+        slotEpochMillis: Long,
+        onBooked: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            isBusy.value = true
+            val res = repository.createSalonBooking(
+                worker = worker,
+                selectedServices = selectedServices,
+                dateKey = dateKey,
+                slotStartMinute = slotStartMinute,
+                slotLabel = slotLabel,
+                slotEpochMillis = slotEpochMillis
+            )
+            isBusy.value = false
+            res.onSuccess { (booking, banner) ->
+                activeAlertBanner.value = banner
+                statusMessage.value = "Salon Slot ${booking.slotLabel} booked! 5-min reminder set."
+                onBooked()
+            }.onFailure { err ->
+                statusMessage.value = err.message ?: "Unable to book slot"
+            }
+        }
+    }
+
+    fun loginSalonWorker(code: String, passcode: String) {
+        viewModelScope.launch {
+            val res = repository.loginSalonWorker(code, passcode)
+            res.onSuccess { w ->
+                statusMessage.value = "Salon Worker Desk unlocked: ${w.barberName} (${w.workerCode})"
+            }.onFailure { err ->
+                statusMessage.value = err.message ?: "Invalid Salon Worker credentials"
+            }
+        }
+    }
+
+    fun logoutSalonWorker() {
+        viewModelScope.launch {
+            repository.logoutSalonWorker()
+            statusMessage.value = "Logged out from Salon Worker Desk"
+        }
+    }
+
+    fun updateSalonWorkerSelfControl(worker: SalonWorkerEntity) {
+        viewModelScope.launch {
+            repository.updateSalonWorkerSelfControl(worker)
+            statusMessage.value = "Salon timing, availability & slot settings saved"
+        }
+    }
+
+    fun saveSalonServiceItem(item: SalonServiceItemEntity, worker: SalonWorkerEntity) {
+        viewModelScope.launch {
+            repository.saveSalonServiceItem(item, worker)
+            statusMessage.value = "${item.name} (Rs.${item.priceInr}) saved"
+        }
+    }
+
+    fun deleteSalonServiceItem(itemId: Int, worker: SalonWorkerEntity) {
+        viewModelScope.launch {
+            repository.deleteSalonServiceItem(itemId, worker)
+            statusMessage.value = "Service item removed"
+        }
+    }
+
+    fun updateSalonBookingStatus(bookingId: Int, status: BookingStatus, worker: SalonWorkerEntity? = null) {
+        viewModelScope.launch {
+            repository.updateSalonBookingStatus(bookingId, status, worker)
+            statusMessage.value = "Salon slot #$bookingId marked ${status.label}"
+        }
+    }
+
+    fun adminSaveSalonWorker(worker: SalonWorkerEntity) {
+        viewModelScope.launch {
+            repository.adminSaveSalonWorker(worker)
+            statusMessage.value = if (worker.id == 0) {
+                "Salon Worker ${worker.barberName} (${worker.workerCode}) added!"
+            } else {
+                "Salon Worker ${worker.barberName} updated"
+            }
+        }
+    }
+
+    fun adminDeleteSalonWorker(workerId: Int) {
+        viewModelScope.launch {
+            repository.adminDeleteSalonWorker(workerId)
+            statusMessage.value = "Salon Worker removed"
+        }
+    }
+
     fun testAdminBookingAlert() {
         val title = "New Booking Alert - ApnoFix"
         val message = "Test Alert: Customer in Nokhra requested Electrician visit."
@@ -337,6 +454,20 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
+    fun testSalonWorkerAndReminderAlert(isReminder: Boolean) {
+        if (isReminder) {
+            val title = "5 Min Alert: Hair Salon Baari! - ApnoFix"
+            val message = "Test Reminder: Aapka 10:40 AM Hair Salon slot 5 minute me shuru hoga."
+            alertManager.triggerSalonCustomerReminderAlert(title, message)
+            activeAlertBanner.value = InAppAlertBanner(isAdminAlert = false, isSalonAlert = true, title = title, message = message)
+        } else {
+            val title = "New Salon Slot Booked - ApnoFix"
+            val message = "Test Salon Alert: Customer booked Cutting + Shaving at 10:40 AM (Only Worker Alert)."
+            alertManager.triggerSalonWorkerAlert(title, message)
+            activeAlertBanner.value = InAppAlertBanner(isAdminAlert = false, isSalonAlert = true, title = title, message = message)
+        }
+    }
+
     fun dismissAlertBanner() {
         alertManager.stopSound()
         activeAlertBanner.value = null
@@ -357,5 +488,19 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         val banner: InAppAlertBanner?,
         val message: String?,
         val isBusy: Boolean
+    )
+
+    private data class SalonTriple(
+        val workers: List<SalonWorkerEntity>,
+        val services: List<SalonServiceItemEntity>,
+        val bookings: List<SalonBookingEntity>
+    )
+
+    private data class CoreDataQuint(
+        val session: UserSession,
+        val workers: List<WorkerEntity>,
+        val reviews: List<ReviewEntity>,
+        val offer: OfferEntity?,
+        val bookings: List<BookingEntity>
     )
 }

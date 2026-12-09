@@ -18,11 +18,15 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,7 +69,8 @@ fun HomeScreen(
     onConfirmBooking: (WorkerEntity, String, String) -> Unit,
     onSubmitReview: (Int, Int, String) -> Unit,
     onSyncClick: () -> Unit,
-    onOpenAdminTab: () -> Unit
+    onOpenAdminTab: () -> Unit,
+    onOpenSalonTab: () -> Unit
 ) {
     var detailWorker by remember { mutableStateOf<WorkerEntity?>(null) }
     var bookingWorker by remember { mutableStateOf<WorkerEntity?>(null) }
@@ -168,6 +173,57 @@ fun HomeScreen(
                     onSelectCategory(category)
                 }
             )
+        }
+
+        // Hair Salon Zero-Wait 20-Min Slot Quick Card
+        item {
+            Card(
+                onClick = onOpenSalonTab,
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFFF3E8FF)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .testTag("home_salon_quick_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = androidx.compose.ui.graphics.Color(0xFF7C3AED),
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Filled.ContentCut,
+                                contentDescription = "Hair Salon",
+                                tint = androidx.compose.ui.graphics.Color.White
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Hair Salon • 20-Min Zero Wait Slots",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = androidx.compose.ui.graphics.Color(0xFF5B21B6)
+                        )
+                        Text(
+                            text = "Cutting, Shaving, Facial fixed rates & 5-min reminder",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = androidx.compose.ui.graphics.Color(0xFF6D28D9)
+                        )
+                    }
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Open Salon",
+                        tint = androidx.compose.ui.graphics.Color(0xFF5B21B6)
+                    )
+                }
+            }
         }
 
         // New Customer Welcome Offer

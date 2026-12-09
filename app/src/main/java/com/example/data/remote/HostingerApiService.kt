@@ -79,6 +79,27 @@ interface HostingerApiService {
         @Body body: Map<String, @JvmSuppressWildcards Any>
     ): BasicResponse
 
+    @POST("api.php?action=create_salon_booking")
+    suspend fun createSalonBooking(@Body body: Map<String, @JvmSuppressWildcards Any>): CreateBookingResponse
+
+    @POST("api.php?action=salon_worker_update")
+    suspend fun salonWorkerUpdate(@Body body: Map<String, @JvmSuppressWildcards Any>): BasicResponse
+
+    @POST("api.php?action=salon_worker_booking_status")
+    suspend fun salonWorkerBookingStatus(@Body body: Map<String, @JvmSuppressWildcards Any>): BasicResponse
+
+    @POST("api.php?action=admin_save_salon_worker")
+    suspend fun adminSaveSalonWorker(
+        @Header("Authorization") bearer: String,
+        @Body body: Map<String, @JvmSuppressWildcards Any>
+    ): BasicResponse
+
+    @POST("api.php?action=admin_delete_salon_worker")
+    suspend fun adminDeleteSalonWorker(
+        @Header("Authorization") bearer: String,
+        @Body body: Map<String, @JvmSuppressWildcards Any>
+    ): BasicResponse
+
     @POST("api.php?action=register_fcm_token")
     suspend fun registerFcmToken(@Body body: Map<String, @JvmSuppressWildcards Any>): BasicResponse
 

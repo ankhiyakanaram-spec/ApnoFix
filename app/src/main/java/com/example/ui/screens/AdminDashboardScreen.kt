@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
@@ -76,6 +77,7 @@ import com.example.data.local.BookingEntity
 import com.example.data.local.BookingStatus
 import com.example.data.local.OfferEntity
 import com.example.data.local.ReviewEntity
+import com.example.data.local.SalonWorkerEntity
 import com.example.data.local.ServiceCategory
 import com.example.data.local.WorkerAvailability
 import com.example.data.local.WorkerEntity
@@ -92,6 +94,7 @@ import com.google.android.gms.auth.api.identity.Identity
 @Composable
 fun AdminDashboardScreen(
     uiState: ApnoFixUiState,
+    onBackFromOwner: () -> Unit,
     onUnlockOrClaimPin: (pin: String, verifiedOwnerPhone: String) -> Unit,
     onLockAdmin: () -> Unit,
     onDispatchBooking: (BookingEntity) -> Unit,
@@ -99,6 +102,8 @@ fun AdminDashboardScreen(
     onSaveWorker: (WorkerEntity) -> Unit,
     onToggleAvailability: (Int, WorkerAvailability) -> Unit,
     onDeleteWorker: (Int) -> Unit,
+    onSaveSalonWorker: (SalonWorkerEntity) -> Unit,
+    onDeleteSalonWorker: (Int) -> Unit,
     onModerateReview: (ReviewEntity, Boolean, String?) -> Unit,
     onDeleteReview: (ReviewEntity) -> Unit,
     onSaveOffer: (OfferEntity) -> Unit,
@@ -110,6 +115,7 @@ fun AdminDashboardScreen(
         AdminPinGate(
             isClaimed = uiState.session.isAdminPinClaimed,
             currentSessionPhone = uiState.session.phone,
+            onBack = onBackFromOwner,
             onSubmitPin = onUnlockOrClaimPin
         )
         return
@@ -118,18 +124,34 @@ fun AdminDashboardScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var editingWorker by remember { mutableStateOf<WorkerEntity?>(null) }
     var showAddWorkerDialog by remember { mutableStateOf(false) }
+    var editingSalonWorker by remember { mutableStateOf<SalonWorkerEntity?>(null) }
+    var showAddSalonWorkerDialog by remember { mutableStateOf(false) }
 
-    val tabs = listOf("Bookings (${uiState.allBookings.size})", "Workers (${uiState.workers.size})", "Reviews (${uiState.reviews.size})", "Offer & Hostinger")
+    val tabs = listOf(
+        "Bookings (${uiState.allBookings.size})",
+        "Workers (${uiState.workers.size})",
+        "Salon (${uiState.salonWorkers.size})",
+        "Reports",
+        "Reviews (${uiState.reviews.size})",
+        "Offer & Hostinger"
+    )
 
     Scaffold(
         floatingActionButton = {
-            if (selectedTab == 1) {
+            if (selectedTab == 1 || selectedTab == 2) {
                 FloatingActionButton(
-                    onClick = { showAddWorkerDialog = true },
+                    onClick = {
+                        if (selectedTab == 1) showAddWorkerDialog = true
+                        else showAddSalonWorkerDialog = true
+                    },
                     containerColor = ApnoCobalt,
                     modifier = Modifier.testTag("admin_add_worker_fab")
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Add Worker", tint = androidx.compose.ui.graphics.Color.White)
+                    Icon(
+                        Icons.Filled.Add,
+                        contentDescription = if (selectedTab == 1) "Add Worker" else "Add Salon Worker",
+                        tint = androidx.compose.ui.graphics.Color.White
+                    )
                 }
             }
         }
@@ -142,23 +164,37 @@ fun AdminDashboardScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "Owner Dashboard",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Manage workers, availability, reviews & alerts",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    IconButton(
+                        onClick = onBackFromOwner,
+                        modifier = Modifier.testTag("owner_back_button")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to App"
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Owner Dashboard",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Workers, Salon IDs, Reports & Alerts",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     IconButton(onClick = onTestAdminAlert) {
                         Icon(Icons.Filled.NotificationsActive, contentDescription = "Test Admin Booking Ring", tint = ApnoAmber)
                     }
@@ -193,13 +229,19 @@ fun AdminDashboardScreen(
                     onEditWorker = { editingWorker = it },
                     onDeleteWorker = onDeleteWorker
                 )
-                2 -> AdminReviewsTab(
+                2 -> AdminSalonWorkersTab(
+                    salonWorkers = uiState.salonWorkers,
+                    onEditSalonWorker = { editingSalonWorker = it },
+                    onDeleteSalonWorker = onDeleteSalonWorker
+                )
+                3 -> AdminReportsTab(uiState = uiState)
+                4 -> AdminReviewsTab(
                     reviews = uiState.reviews,
                     workers = uiState.workers,
                     onModerate = onModerateReview,
                     onDelete = onDeleteReview
                 )
-                3 -> AdminOfferAndHostingerTab(
+                5 -> AdminOfferAndHostingerTab(
                     offer = uiState.offer,
                     currentHostingerUrl = uiState.session.hostingerUrl,
                     onSaveOffer = onSaveOffer,
@@ -223,12 +265,28 @@ fun AdminDashboardScreen(
             }
         )
     }
+
+    if (showAddSalonWorkerDialog || editingSalonWorker != null) {
+        SalonWorkerEditorDialog(
+            initial = editingSalonWorker,
+            onDismiss = {
+                showAddSalonWorkerDialog = false
+                editingSalonWorker = null
+            },
+            onSave = { sw ->
+                onSaveSalonWorker(sw)
+                showAddSalonWorkerDialog = false
+                editingSalonWorker = null
+            }
+        )
+    }
 }
 
 @Composable
 private fun AdminPinGate(
     isClaimed: Boolean,
     currentSessionPhone: String,
+    onBack: () -> Unit,
     onSubmitPin: (pin: String, verifiedOwnerPhone: String) -> Unit
 ) {
     val context = LocalContext.current
@@ -347,6 +405,17 @@ private fun AdminPinGate(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Start
+        ) {
+            TextButton(onClick = onBack, modifier = Modifier.testTag("owner_gate_back_button")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Back to Home")
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.primaryContainer,

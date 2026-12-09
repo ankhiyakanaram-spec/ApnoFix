@@ -7,6 +7,9 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
 class ApnoFixConverters {
     @TypeConverter
     fun fromCategory(value: ServiceCategory): String = value.name
@@ -31,8 +34,16 @@ class ApnoFixConverters {
 }
 
 @Database(
-    entities = [WorkerEntity::class, ReviewEntity::class, OfferEntity::class, BookingEntity::class],
-    version = 1,
+    entities = [
+        WorkerEntity::class,
+        ReviewEntity::class,
+        OfferEntity::class,
+        BookingEntity::class,
+        SalonWorkerEntity::class,
+        SalonServiceItemEntity::class,
+        SalonBookingEntity::class
+    ],
+    version = 2,
     exportSchema = false
 )
 @TypeConverters(ApnoFixConverters::class)
@@ -43,13 +54,73 @@ abstract class ApnoFixDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: ApnoFixDatabase? = null
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS salon_workers (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        workerCode TEXT NOT NULL,
+                        passcode TEXT NOT NULL,
+                        shopName TEXT NOT NULL,
+                        barberName TEXT NOT NULL,
+                        villageArea TEXT NOT NULL,
+                        phone TEXT NOT NULL,
+                        availability TEXT NOT NULL,
+                        openStartMinute INTEGER NOT NULL,
+                        closeEndMinute INTEGER NOT NULL,
+                        slotDurationMinutes INTEGER NOT NULL,
+                        blockedSlotKeys TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS salon_services (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        salonWorkerId INTEGER NOT NULL,
+                        name TEXT NOT NULL,
+                        priceInr INTEGER NOT NULL,
+                        durationMinutes INTEGER NOT NULL,
+                        isActive INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS salon_bookings (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        salonWorkerId INTEGER NOT NULL,
+                        salonWorkerName TEXT NOT NULL,
+                        salonWorkerPhone TEXT NOT NULL,
+                        customerName TEXT NOT NULL,
+                        customerPhone TEXT NOT NULL,
+                        customerAddress TEXT NOT NULL,
+                        serviceNames TEXT NOT NULL,
+                        totalPriceInr INTEGER NOT NULL,
+                        dateKey TEXT NOT NULL,
+                        slotStartMinute INTEGER NOT NULL,
+                        slotLabel TEXT NOT NULL,
+                        slotEpochMillis INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): ApnoFixDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     ApnoFixDatabase::class.java,
                     "apnofix_db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .fallbackToDestructiveMigration(true)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

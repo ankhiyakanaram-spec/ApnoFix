@@ -88,4 +88,58 @@ interface ApnoFixDao {
 
     @Query("SELECT * FROM bookings WHERE id = :bookingId LIMIT 1")
     suspend fun getBookingById(bookingId: Int): BookingEntity?
+
+    // Hair Salon Workers
+    @Query("SELECT * FROM salon_workers ORDER BY CASE availability WHEN 'AVAILABLE' THEN 0 WHEN 'BUSY' THEN 1 ELSE 2 END, id ASC")
+    fun observeAllSalonWorkers(): Flow<List<SalonWorkerEntity>>
+
+    @Query("SELECT COUNT(*) FROM salon_workers")
+    suspend fun countSalonWorkers(): Int
+
+    @Query("SELECT * FROM salon_workers WHERE id = :id LIMIT 1")
+    suspend fun getSalonWorkerById(id: Int): SalonWorkerEntity?
+
+    @Query("SELECT * FROM salon_workers WHERE UPPER(workerCode) = UPPER(:code) AND passcode = :passcode LIMIT 1")
+    suspend fun authenticateSalonWorker(code: String, passcode: String): SalonWorkerEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSalonWorker(worker: SalonWorkerEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSalonWorkers(workers: List<SalonWorkerEntity>)
+
+    @Query("DELETE FROM salon_workers WHERE id = :id")
+    suspend fun deleteSalonWorker(id: Int)
+
+    @Query("UPDATE salon_workers SET availability = :availability WHERE id = :workerId")
+    suspend fun updateSalonWorkerAvailability(workerId: Int, availability: WorkerAvailability)
+
+    @Query("UPDATE salon_workers SET openStartMinute = :openMin, closeEndMinute = :closeMin, slotDurationMinutes = :slotMin, blockedSlotKeys = :blockedKeys WHERE id = :workerId")
+    suspend fun updateSalonWorkerSchedule(workerId: Int, openMin: Int, closeMin: Int, slotMin: Int, blockedKeys: String)
+
+    // Hair Salon Services & Fixed Prices
+    @Query("SELECT * FROM salon_services ORDER BY id ASC")
+    fun observeAllSalonServices(): Flow<List<SalonServiceItemEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSalonService(item: SalonServiceItemEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSalonServices(items: List<SalonServiceItemEntity>)
+
+    @Query("DELETE FROM salon_services WHERE id = :id")
+    suspend fun deleteSalonService(id: Int)
+
+    // Hair Salon Slot Bookings
+    @Query("SELECT * FROM salon_bookings ORDER BY slotEpochMillis DESC, id DESC")
+    fun observeAllSalonBookings(): Flow<List<SalonBookingEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSalonBooking(booking: SalonBookingEntity): Long
+
+    @Query("UPDATE salon_bookings SET status = :status WHERE id = :bookingId")
+    suspend fun updateSalonBookingStatus(bookingId: Int, status: BookingStatus)
+
+    @Query("SELECT COUNT(*) FROM salon_bookings WHERE salonWorkerId = :workerId AND dateKey = :dateKey AND slotStartMinute = :slotStartMinute AND status != 'CANCELLED'")
+    suspend fun countActiveBookingsForSlot(workerId: Int, dateKey: String, slotStartMinute: Int): Int
 }

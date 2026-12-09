@@ -3,6 +3,7 @@ package com.example.data.local
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -20,7 +21,8 @@ data class UserSession(
     val hostingerUrl: String = "",
     val adminPinHash: String = "",
     val adminBearerToken: String = "",
-    val fcmToken: String = ""
+    val fcmToken: String = "",
+    val activeSalonWorkerId: Int = -1
 ) {
     val isAdminPinClaimed: Boolean get() = adminPinHash.isNotBlank()
 }
@@ -37,6 +39,7 @@ class SessionPreferences(private val context: Context) {
         val ADMIN_PIN_HASH = stringPreferencesKey("admin_pin_hash")
         val ADMIN_BEARER_TOKEN = stringPreferencesKey("admin_bearer_token")
         val FCM_TOKEN = stringPreferencesKey("fcm_token")
+        val ACTIVE_SALON_WORKER_ID = intPreferencesKey("active_salon_worker_id")
     }
 
     val sessionFlow: Flow<UserSession> = context.dataStore.data.map { prefs ->
@@ -49,7 +52,8 @@ class SessionPreferences(private val context: Context) {
             hostingerUrl = prefs[Keys.HOSTINGER_URL] ?: "",
             adminPinHash = prefs[Keys.ADMIN_PIN_HASH] ?: "",
             adminBearerToken = prefs[Keys.ADMIN_BEARER_TOKEN] ?: "",
-            fcmToken = prefs[Keys.FCM_TOKEN] ?: ""
+            fcmToken = prefs[Keys.FCM_TOKEN] ?: "",
+            activeSalonWorkerId = prefs[Keys.ACTIVE_SALON_WORKER_ID] ?: -1
         )
     }
 
@@ -96,6 +100,12 @@ class SessionPreferences(private val context: Context) {
     suspend fun saveFcmToken(token: String) {
         context.dataStore.edit { prefs ->
             prefs[Keys.FCM_TOKEN] = token.trim()
+        }
+    }
+
+    suspend fun saveActiveSalonWorkerId(workerId: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_SALON_WORKER_ID] = workerId
         }
     }
 

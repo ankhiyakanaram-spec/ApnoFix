@@ -53,6 +53,12 @@ class ApnoFixMessagingService : FirebaseMessagingService() {
             type.equals("TECHNICIAN_JOB", ignoreCase = true) -> {
                 alertManager.triggerTechnicianJobAlert(title, body)
             }
+            type.equals("SALON_WORKER", ignoreCase = true) -> {
+                alertManager.triggerSalonWorkerAlert(title, body)
+            }
+            type.equals("SALON_REMINDER", ignoreCase = true) -> {
+                alertManager.triggerSalonCustomerReminderAlert(title, body)
+            }
             else -> {
                 alertManager.triggerCustomerVisitAlert(title, body)
             }

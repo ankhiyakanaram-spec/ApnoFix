@@ -18,12 +18,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BookmarkAdded
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.SupportAgent
-import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.BookmarkAdded
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material3.Icon
@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.local.BookingStatus
 import com.example.ui.ApnoFixViewModel
 import com.example.ui.components.AlertTopBanner
 import com.example.ui.screens.AdminDashboardScreen
@@ -56,6 +57,7 @@ import com.example.ui.screens.BookingsScreen
 import com.example.ui.screens.HelpScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LoginScreen
+import com.example.ui.screens.SalonScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.theme.ApnoFixTheme
 
@@ -66,8 +68,8 @@ enum class AppTab(
     val unselectedIcon: ImageVector
 ) {
     HOME("home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
+    SALON("salon", "Salon", Icons.Filled.ContentCut, Icons.Outlined.ContentCut),
     BOOKINGS("bookings", "Bookings", Icons.Filled.BookmarkAdded, Icons.Outlined.BookmarkAdded),
-    ADMIN("admin", "Owner", Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings),
     HELP("help", "Help", Icons.Filled.SupportAgent, Icons.Outlined.SupportAgent)
 }
 
@@ -95,6 +97,7 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
 
     var showSplash by remember { mutableStateOf(true) }
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
+    var showOwnerDashboard by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -135,8 +138,53 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
         return
     }
 
-    if (currentTab != AppTab.HOME) {
+    if (showOwnerDashboard) {
+        BackHandler { showOwnerDashboard = false }
+    } else if (currentTab != AppTab.HOME) {
         BackHandler { currentTab = AppTab.HOME }
+    }
+
+    if (showOwnerDashboard) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .statusBarsPadding()
+            ) {
+                AdminDashboardScreen(
+                    uiState = uiState,
+                    onBackFromOwner = { showOwnerDashboard = false },
+                    onUnlockOrClaimPin = { pin, verifiedOwnerPhone ->
+                        viewModel.claimOrUnlockAdmin(pin, verifiedOwnerPhone)
+                    },
+                    onLockAdmin = viewModel::lockAdmin,
+                    onDispatchBooking = viewModel::dispatchTechnician,
+                    onUpdateBookingStatus = viewModel::updateBookingStatus,
+                    onSaveWorker = viewModel::saveWorker,
+                    onToggleAvailability = viewModel::toggleWorkerAvailability,
+                    onDeleteWorker = viewModel::deleteWorker,
+                    onSaveSalonWorker = viewModel::adminSaveSalonWorker,
+                    onDeleteSalonWorker = viewModel::adminDeleteSalonWorker,
+                    onModerateReview = viewModel::moderateReview,
+                    onDeleteReview = viewModel::deleteReview,
+                    onSaveOffer = viewModel::saveOffer,
+                    onSaveHostingerUrl = viewModel::saveAndTestHostingerUrl,
+                    onTestAdminAlert = viewModel::testAdminBookingAlert,
+                    onTestTechnicianAlert = viewModel::testTechnicianJobAlert
+                )
+                AlertTopBanner(
+                    banner = uiState.activeAlertBanner,
+                    onDismiss = viewModel::dismissAlertBanner,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        }
+        return
     }
 
     val isExpandedScreen = LocalConfiguration.current.screenWidthDp >= 600
@@ -202,7 +250,29 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
                             onConfirmBooking = viewModel::createBooking,
                             onSubmitReview = viewModel::submitReview,
                             onSyncClick = viewModel::syncNow,
-                            onOpenAdminTab = { currentTab = AppTab.ADMIN }
+                            onOpenAdminTab = { showOwnerDashboard = true },
+                            onOpenSalonTab = { currentTab = AppTab.SALON }
+                        )
+
+                        AppTab.SALON -> SalonScreen(
+                            uiState = uiState,
+                            onBookSalonSlot = { worker, services, dateKey, startMin, label, epoch ->
+                                viewModel.createSalonBooking(
+                                    worker = worker,
+                                    selectedServices = services,
+                                    dateKey = dateKey,
+                                    slotStartMinute = startMin,
+                                    slotLabel = label,
+                                    slotEpochMillis = epoch
+                                )
+                            },
+                            onLoginSalonWorker = viewModel::loginSalonWorker,
+                            onLogoutSalonWorker = viewModel::logoutSalonWorker,
+                            onUpdateSalonWorkerSchedule = viewModel::updateSalonWorkerSelfControl,
+                            onSaveSalonService = viewModel::saveSalonServiceItem,
+                            onDeleteSalonService = viewModel::deleteSalonServiceItem,
+                            onUpdateSalonBookingStatus = viewModel::updateSalonBookingStatus,
+                            onTestSalonAlert = viewModel::testSalonWorkerAndReminderAlert
                         )
 
                         AppTab.BOOKINGS -> BookingsScreen(
@@ -211,33 +281,18 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
                             onSimulateTechnicianAlert = viewModel::testTechnicianJobAlert,
                             onToggleTechAvailability = viewModel::toggleWorkerAvailability,
                             onMarkJobCompleted = { bookingId ->
-                                viewModel.updateBookingStatus(bookingId, com.example.data.local.BookingStatus.COMPLETED)
-                            }
-                        )
-
-                        AppTab.ADMIN -> AdminDashboardScreen(
-                            uiState = uiState,
-                            onUnlockOrClaimPin = { pin, verifiedOwnerPhone ->
-                                viewModel.claimOrUnlockAdmin(pin, verifiedOwnerPhone)
+                                viewModel.updateBookingStatus(bookingId, BookingStatus.COMPLETED)
                             },
-                            onLockAdmin = viewModel::lockAdmin,
-                            onDispatchBooking = viewModel::dispatchTechnician,
-                            onUpdateBookingStatus = viewModel::updateBookingStatus,
-                            onSaveWorker = viewModel::saveWorker,
-                            onToggleAvailability = viewModel::toggleWorkerAvailability,
-                            onDeleteWorker = viewModel::deleteWorker,
-                            onModerateReview = viewModel::moderateReview,
-                            onDeleteReview = viewModel::deleteReview,
-                            onSaveOffer = viewModel::saveOffer,
-                            onSaveHostingerUrl = viewModel::saveAndTestHostingerUrl,
-                            onTestAdminAlert = viewModel::testAdminBookingAlert,
-                            onTestTechnicianAlert = viewModel::testTechnicianJobAlert
+                            onCancelSalonBooking = { salonBookingId ->
+                                viewModel.updateSalonBookingStatus(salonBookingId, BookingStatus.CANCELLED)
+                            }
                         )
 
                         AppTab.HELP -> HelpScreen(
                             session = uiState.session,
                             onLogout = {
                                 viewModel.logoutCustomer()
+                                showOwnerDashboard = false
                                 currentTab = AppTab.HOME
                             }
                         )

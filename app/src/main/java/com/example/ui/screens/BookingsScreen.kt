@@ -16,8 +16,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessAlarm
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.Button
@@ -38,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BookingEntity
 import com.example.data.local.BookingStatus
+import com.example.data.local.SalonBookingEntity
 import com.example.data.local.WorkerAvailability
 import com.example.ui.ApnoFixUiState
 import com.example.ui.theme.ApnoCobalt
@@ -55,9 +58,11 @@ fun BookingsScreen(
     onSimulateVisitAlert: () -> Unit,
     onSimulateTechnicianAlert: () -> Unit,
     onToggleTechAvailability: (Int, WorkerAvailability) -> Unit,
-    onMarkJobCompleted: (Int) -> Unit
+    onMarkJobCompleted: (Int) -> Unit,
+    onCancelSalonBooking: (Int) -> Unit
 ) {
     val bookings = uiState.customerBookings
+    val salonBookings = uiState.customerSalonBookings
     val techWorker = uiState.matchedTechnicianWorker
     val techJobs = uiState.technicianAssignedBookings
 
@@ -100,7 +105,7 @@ fun BookingsScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        if (bookings.isEmpty() && techWorker == null) {
+        if (bookings.isEmpty() && salonBookings.isEmpty() && techWorker == null) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -202,10 +207,33 @@ fun BookingsScreen(
                     }
                 }
 
+                if (salonBookings.isNotEmpty()) {
+                    item(key = "salon_bookings_header") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            Icon(Icons.Filled.ContentCut, contentDescription = null, tint = Color(0xFF7C3AED), modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "My Hair Salon Slots",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    items(salonBookings, key = { "salon_cust_${it.id}" }) { sb ->
+                        SalonBookingCustomerSummaryCard(
+                            booking = sb,
+                            onCancel = { onCancelSalonBooking(sb.id) }
+                        )
+                    }
+                }
+
                 if (bookings.isNotEmpty()) {
                     item(key = "customer_bookings_header") {
                         Text(
-                            text = "My Customer Bookings",
+                            text = "My Technician Bookings",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(top = 4.dp)
@@ -217,6 +245,72 @@ fun BookingsScreen(
                             isTechnicianView = false,
                             onMarkCompleted = {}
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SalonBookingCustomerSummaryCard(
+    booking: SalonBookingEntity,
+    onCancel: () -> Unit
+) {
+    val (badgeBg, badgeFg) = when (booking.status) {
+        BookingStatus.PENDING -> Color(0xFFEDE9FE) to Color(0xFF7C3AED)
+        BookingStatus.DISPATCHED -> StatusAvailableBg to StatusAvailable
+        BookingStatus.COMPLETED -> MaterialTheme.colorScheme.primaryContainer to ApnoCobalt
+        BookingStatus.CANCELLED -> StatusOfflineBg to StatusOffline
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${booking.slotLabel} • ${booking.dateKey}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF7C3AED)
+                )
+                Surface(color = badgeBg, shape = RoundedCornerShape(50)) {
+                    Text(
+                        text = booking.status.label,
+                        color = badgeFg,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            Text(booking.salonWorkerName, fontWeight = FontWeight.SemiBold)
+            Text("Services: ${booking.serviceNames}", style = MaterialTheme.typography.bodySmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Total: Rs.${booking.totalPriceInr}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = ApnoCobalt,
+                    fontWeight = FontWeight.Bold
+                )
+                if (booking.status == BookingStatus.PENDING) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Filled.AccessAlarm, contentDescription = null, tint = Color(0xFF7C3AED), modifier = Modifier.size(15.dp))
+                        Text("5-min ring alert", style = MaterialTheme.typography.labelSmall, color = Color(0xFF7C3AED))
+                        OutlinedButton(onClick = onCancel) {
+                            Text("Cancel")
+                        }
                     }
                 }
             }

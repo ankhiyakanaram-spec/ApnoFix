@@ -1,12 +1,17 @@
 package com.example.data.repository
 
+import android.content.Context
 import com.example.alerts.ApnoFixAlertManager
 import com.example.alerts.InAppAlertBanner
+import com.example.alerts.SalonReminderScheduler
 import com.example.data.local.ApnoFixDao
 import com.example.data.local.BookingEntity
 import com.example.data.local.BookingStatus
 import com.example.data.local.OfferEntity
 import com.example.data.local.ReviewEntity
+import com.example.data.local.SalonBookingEntity
+import com.example.data.local.SalonServiceItemEntity
+import com.example.data.local.SalonWorkerEntity
 import com.example.data.local.ServiceCategory
 import com.example.data.local.SessionPreferences
 import com.example.data.local.UserSession
@@ -19,6 +24,7 @@ import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
 class ApnoFixRepository(
+    private val appContext: Context,
     private val dao: ApnoFixDao,
     private val prefs: SessionPreferences,
     private val alertManager: ApnoFixAlertManager
@@ -28,6 +34,9 @@ class ApnoFixRepository(
     val reviewsFlow: Flow<List<ReviewEntity>> = dao.observeAllReviews()
     val offerFlow: Flow<OfferEntity?> = dao.observeOffer()
     val allBookingsFlow: Flow<List<BookingEntity>> = dao.observeAllBookings()
+    val salonWorkersFlow: Flow<List<SalonWorkerEntity>> = dao.observeAllSalonWorkers()
+    val salonServicesFlow: Flow<List<SalonServiceItemEntity>> = dao.observeAllSalonServices()
+    val salonBookingsFlow: Flow<List<SalonBookingEntity>> = dao.observeAllSalonBookings()
 
     fun customerBookingsFlow(phone: String): Flow<List<BookingEntity>> =
         dao.observeCustomerBookings(phone)
@@ -162,6 +171,35 @@ class ApnoFixRepository(
                 )
             )
         }
+
+        if (dao.countSalonWorkers() == 0) {
+            val defaultSalonId = dao.insertSalonWorker(
+                SalonWorkerEntity(
+                    workerCode = "SALON01",
+                    passcode = "1234",
+                    shopName = "ApnoFix Hair Salon",
+                    barberName = "Ankush Hair Stylist",
+                    villageArea = "Main Market, Nokhra",
+                    phone = "6367163229",
+                    availability = WorkerAvailability.AVAILABLE,
+                    openStartMinute = 480,
+                    closeEndMinute = 1200,
+                    slotDurationMinutes = 20,
+                    blockedSlotKeys = ""
+                )
+            ).toInt()
+
+            dao.insertSalonServices(
+                listOf(
+                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Hair Cutting", priceInr = 60, durationMinutes = 20),
+                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Shaving / Beard Trim", priceInr = 40, durationMinutes = 20),
+                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Cutting + Shaving Combo", priceInr = 90, durationMinutes = 20),
+                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Facial / Glow Cleanup", priceInr = 180, durationMinutes = 20),
+                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Head Oil Massage", priceInr = 50, durationMinutes = 20),
+                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Hair Color / Dye", priceInr = 120, durationMinutes = 20)
+                )
+            )
+        }
     }
 
     suspend fun loginCustomer(
@@ -265,7 +303,68 @@ class ApnoFixRepository(
                 )
             }
 
-            "Synced ${res.workers.size} workers from Hostinger"
+            if (res.salonWorkers.isNotEmpty()) {
+                dao.insertSalonWorkers(
+                    res.salonWorkers.map { sw ->
+                        SalonWorkerEntity(
+                            id = sw.id,
+                            workerCode = sw.workerCode,
+                            passcode = sw.passcode,
+                            shopName = sw.shopName,
+                            barberName = sw.barberName,
+                            villageArea = sw.villageArea,
+                            phone = sw.phone,
+                            availability = WorkerAvailability.entries.firstOrNull { it.name == sw.availability }
+                                ?: WorkerAvailability.AVAILABLE,
+                            openStartMinute = sw.openStartMinute,
+                            closeEndMinute = sw.closeEndMinute,
+                            slotDurationMinutes = sw.slotDurationMinutes.coerceIn(10, 60),
+                            blockedSlotKeys = sw.blockedSlotKeys
+                        )
+                    }
+                )
+            }
+
+            if (res.salonServices.isNotEmpty()) {
+                dao.insertSalonServices(
+                    res.salonServices.map { ss ->
+                        SalonServiceItemEntity(
+                            id = ss.id,
+                            salonWorkerId = ss.salonWorkerId,
+                            name = ss.name,
+                            priceInr = ss.priceInr,
+                            durationMinutes = ss.durationMinutes,
+                            isActive = ss.isActive == 1
+                        )
+                    }
+                )
+            }
+
+            if (res.salonBookings.isNotEmpty()) {
+                res.salonBookings.forEach { sb ->
+                    dao.insertSalonBooking(
+                        SalonBookingEntity(
+                            id = sb.id,
+                            salonWorkerId = sb.salonWorkerId,
+                            salonWorkerName = sb.salonWorkerName,
+                            salonWorkerPhone = sb.salonWorkerPhone,
+                            customerName = sb.customerName,
+                            customerPhone = sb.customerPhone,
+                            customerAddress = sb.customerAddress,
+                            serviceNames = sb.serviceNames,
+                            totalPriceInr = sb.totalPriceInr,
+                            dateKey = sb.dateKey,
+                            slotStartMinute = sb.slotStartMinute,
+                            slotLabel = sb.slotLabel,
+                            slotEpochMillis = sb.slotEpochMillis,
+                            status = BookingStatus.entries.firstOrNull { it.name == sb.status }
+                                ?: BookingStatus.PENDING
+                        )
+                    )
+                }
+            }
+
+            "Synced ${res.workers.size} workers & ${res.salonWorkers.size} salon workers"
         }
     }
 
@@ -662,11 +761,271 @@ class ApnoFixRepository(
                         message = firstAlert.message
                     )
                 }
+                firstAlert.targetRole.equals("SALON_WORKER", ignoreCase = true) -> {
+                    alertManager.triggerSalonWorkerAlert(firstAlert.title, firstAlert.message)
+                    InAppAlertBanner(
+                        isAdminAlert = false,
+                        isSalonAlert = true,
+                        title = firstAlert.title,
+                        message = firstAlert.message
+                    )
+                }
+                firstAlert.targetRole.equals("SALON_REMINDER", ignoreCase = true) -> {
+                    alertManager.triggerSalonCustomerReminderAlert(firstAlert.title, firstAlert.message)
+                    InAppAlertBanner(
+                        isAdminAlert = false,
+                        isSalonAlert = true,
+                        title = firstAlert.title,
+                        message = firstAlert.message
+                    )
+                }
                 else -> {
                     alertManager.triggerCustomerVisitAlert(firstAlert.title, firstAlert.message)
                     InAppAlertBanner(isAdminAlert = false, title = firstAlert.title, message = firstAlert.message)
                 }
             }
         }.getOrNull()
+    }
+
+    // ==================== HAIR SALON OPERATIONS ====================
+
+    suspend fun createSalonBooking(
+        worker: SalonWorkerEntity,
+        selectedServices: List<SalonServiceItemEntity>,
+        dateKey: String,
+        slotStartMinute: Int,
+        slotLabel: String,
+        slotEpochMillis: Long
+    ): Result<Pair<SalonBookingEntity, InAppAlertBanner>> {
+        if (selectedServices.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Kam se kam 1 service (Cutting/Shaving/Facial) chunein."))
+        }
+        val activeCount = dao.countActiveBookingsForSlot(worker.id, dateKey, slotStartMinute)
+        if (activeCount > 0) {
+            return Result.failure(IllegalStateException("Yeh time slot pehle se booked (Red) hai. Kripya doosra free slot chunein."))
+        }
+
+        val session = prefs.sessionFlow.first()
+        val serviceNames = selectedServices.joinToString(", ") { it.name }
+        val totalPriceInr = selectedServices.sumOf { it.priceInr }
+
+        val draft = SalonBookingEntity(
+            salonWorkerId = worker.id,
+            salonWorkerName = "${worker.shopName} (${worker.barberName})",
+            salonWorkerPhone = worker.phone,
+            customerName = session.name.ifBlank { "Customer" },
+            customerPhone = session.phone,
+            customerAddress = session.address,
+            serviceNames = serviceNames,
+            totalPriceInr = totalPriceInr,
+            dateKey = dateKey,
+            slotStartMinute = slotStartMinute,
+            slotLabel = slotLabel,
+            slotEpochMillis = slotEpochMillis,
+            status = BookingStatus.PENDING
+        )
+        val newId = dao.insertSalonBooking(draft).toInt()
+        val saved = draft.copy(id = newId)
+
+        // Schedule exact 5-minute before slot ring & notification on Customer phone
+        SalonReminderScheduler.scheduleFiveMinuteBeforeSlot(appContext, saved)
+
+        // Alert ONLY goes to Salon Worker (NEVER to Owner!)
+        HostingerApiService.create(session.hostingerUrl)?.let { api ->
+            runCatching {
+                api.createSalonBooking(
+                    mapOf(
+                        "salon_worker_id" to worker.id,
+                        "salon_worker_name" to saved.salonWorkerName,
+                        "salon_worker_phone" to worker.phone,
+                        "customer_name" to saved.customerName,
+                        "customer_phone" to saved.customerPhone,
+                        "customer_address" to saved.customerAddress,
+                        "service_names" to serviceNames,
+                        "total_price_inr" to totalPriceInr,
+                        "date_key" to dateKey,
+                        "slot_start_minute" to slotStartMinute,
+                        "slot_label" to slotLabel,
+                        "slot_epoch_millis" to slotEpochMillis
+                    )
+                )
+            }
+        }
+
+        val isWorkerDevice = session.activeSalonWorkerId == worker.id ||
+            SimPhoneDetector.isSamePhone(session.phone, worker.phone)
+
+        val banner = if (isWorkerDevice) {
+            val workerTitle = "New Salon Slot Booked - ApnoFix"
+            val workerMsg = "${saved.customerName} (${saved.customerPhone}) booked $slotLabel on $dateKey: $serviceNames (Rs.$totalPriceInr)"
+            alertManager.triggerSalonWorkerAlert(workerTitle, workerMsg)
+            InAppAlertBanner(isAdminAlert = false, isSalonAlert = true, title = workerTitle, message = workerMsg)
+        } else {
+            InAppAlertBanner(
+                isAdminAlert = false,
+                isSalonAlert = true,
+                title = "Salon Slot Confirmed: $slotLabel",
+                message = "Worker ${worker.barberName} notified! Aapke slot se 5 min pehle phone par ring alert aayega."
+            )
+        }
+
+        return Result.success(saved to banner)
+    }
+
+    suspend fun loginSalonWorker(code: String, passcode: String): Result<SalonWorkerEntity> {
+        val worker = dao.authenticateSalonWorker(code.trim(), passcode.trim())
+            ?: return Result.failure(IllegalArgumentException("Galat Salon Worker ID ya Passcode. Owner se apna ID lein."))
+        prefs.saveActiveSalonWorkerId(worker.id)
+        val session = prefs.sessionFlow.first()
+        if (session.fcmToken.isNotBlank() && worker.phone.isNotBlank()) {
+            HostingerApiService.create(session.hostingerUrl)?.let { api ->
+                runCatching {
+                    api.registerFcmToken(
+                        mapOf(
+                            "role" to "SALON_WORKER",
+                            "phone" to worker.phone,
+                            "fcm_token" to session.fcmToken
+                        )
+                    )
+                }
+            }
+        }
+        return Result.success(worker)
+    }
+
+    suspend fun logoutSalonWorker() {
+        prefs.saveActiveSalonWorkerId(-1)
+    }
+
+    suspend fun updateSalonWorkerSelfControl(worker: SalonWorkerEntity) {
+        dao.insertSalonWorker(worker)
+        val session = prefs.sessionFlow.first()
+        HostingerApiService.create(session.hostingerUrl)?.let { api ->
+            runCatching {
+                api.salonWorkerUpdate(
+                    mapOf(
+                        "id" to worker.id,
+                        "worker_code" to worker.workerCode,
+                        "passcode" to worker.passcode,
+                        "availability" to worker.availability.name,
+                        "open_start_minute" to worker.openStartMinute,
+                        "close_end_minute" to worker.closeEndMinute,
+                        "slot_duration_minutes" to worker.slotDurationMinutes,
+                        "blocked_slot_keys" to worker.blockedSlotKeys
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun saveSalonServiceItem(item: SalonServiceItemEntity, worker: SalonWorkerEntity) {
+        dao.insertSalonService(item)
+        val session = prefs.sessionFlow.first()
+        HostingerApiService.create(session.hostingerUrl)?.let { api ->
+            runCatching {
+                api.salonWorkerUpdate(
+                    mapOf(
+                        "id" to worker.id,
+                        "worker_code" to worker.workerCode,
+                        "passcode" to worker.passcode,
+                        "service_id" to item.id,
+                        "service_name" to item.name,
+                        "service_price_inr" to item.priceInr,
+                        "service_duration_minutes" to item.durationMinutes,
+                        "service_is_active" to item.isActive
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun deleteSalonServiceItem(itemId: Int, worker: SalonWorkerEntity) {
+        dao.deleteSalonService(itemId)
+        val session = prefs.sessionFlow.first()
+        HostingerApiService.create(session.hostingerUrl)?.let { api ->
+            runCatching {
+                api.salonWorkerUpdate(
+                    mapOf(
+                        "id" to worker.id,
+                        "worker_code" to worker.workerCode,
+                        "passcode" to worker.passcode,
+                        "delete_service_id" to itemId
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun updateSalonBookingStatus(bookingId: Int, status: BookingStatus, worker: SalonWorkerEntity? = null) {
+        dao.updateSalonBookingStatus(bookingId, status)
+        if (status == BookingStatus.CANCELLED || status == BookingStatus.COMPLETED) {
+            SalonReminderScheduler.cancelReminder(appContext, bookingId)
+        }
+        val session = prefs.sessionFlow.first()
+        HostingerApiService.create(session.hostingerUrl)?.let { api ->
+            runCatching {
+                api.salonWorkerBookingStatus(
+                    mapOf(
+                        "booking_id" to bookingId,
+                        "status" to status.name,
+                        "worker_code" to (worker?.workerCode ?: ""),
+                        "passcode" to (worker?.passcode ?: "")
+                    )
+                )
+            }
+        }
+    }
+
+    // Owner-only: Add / Edit / Delete Salon Workers
+    suspend fun adminSaveSalonWorker(worker: SalonWorkerEntity) {
+        val isNew = worker.id == 0
+        val savedId = dao.insertSalonWorker(worker).toInt()
+        if (isNew) {
+            dao.insertSalonServices(
+                listOf(
+                    SalonServiceItemEntity(salonWorkerId = savedId, name = "Hair Cutting", priceInr = 60, durationMinutes = 20),
+                    SalonServiceItemEntity(salonWorkerId = savedId, name = "Shaving / Beard Trim", priceInr = 40, durationMinutes = 20),
+                    SalonServiceItemEntity(salonWorkerId = savedId, name = "Facial / Cleanup", priceInr = 180, durationMinutes = 20)
+                )
+            )
+        }
+        val session = prefs.sessionFlow.first()
+        if (session.adminBearerToken.isNotBlank()) {
+            HostingerApiService.create(session.hostingerUrl)?.let { api ->
+                runCatching {
+                    api.adminSaveSalonWorker(
+                        bearer = "Bearer ${session.adminBearerToken}",
+                        body = mapOf(
+                            "id" to if (isNew) 0 else worker.id,
+                            "worker_code" to worker.workerCode,
+                            "passcode" to worker.passcode,
+                            "shop_name" to worker.shopName,
+                            "barber_name" to worker.barberName,
+                            "village_area" to worker.villageArea,
+                            "phone" to worker.phone,
+                            "availability" to worker.availability.name,
+                            "open_start_minute" to worker.openStartMinute,
+                            "close_end_minute" to worker.closeEndMinute,
+                            "slot_duration_minutes" to worker.slotDurationMinutes
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun adminDeleteSalonWorker(workerId: Int) {
+        dao.deleteSalonWorker(workerId)
+        val session = prefs.sessionFlow.first()
+        if (session.adminBearerToken.isNotBlank()) {
+            HostingerApiService.create(session.hostingerUrl)?.let { api ->
+                runCatching {
+                    api.adminDeleteSalonWorker(
+                        bearer = "Bearer ${session.adminBearerToken}",
+                        body = mapOf("id" to workerId)
+                    )
+                }
+            }
+        }
     }
 }

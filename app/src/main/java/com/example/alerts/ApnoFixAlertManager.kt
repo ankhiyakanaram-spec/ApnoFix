@@ -23,6 +23,7 @@ data class InAppAlertBanner(
     val id: Long = System.currentTimeMillis(),
     val isAdminAlert: Boolean,
     val isTechnicianAlert: Boolean = false,
+    val isSalonAlert: Boolean = false,
     val title: String,
     val message: String
 )
@@ -33,6 +34,8 @@ class ApnoFixAlertManager(private val context: Context) {
         const val CHANNEL_ADMIN_BOOKING = "apnofix_admin_booking_alerts"
         const val CHANNEL_CUSTOMER_VISIT = "apnofix_customer_visit_alerts"
         const val CHANNEL_TECHNICIAN_JOB = "apnofix_technician_job_alerts"
+        const val CHANNEL_SALON_WORKER = "apnofix_salon_worker_alerts"
+        const val CHANNEL_SALON_CUSTOMER_REMINDER = "apnofix_salon_reminder_alerts"
     }
 
     private val notificationManager =
@@ -87,9 +90,33 @@ class ApnoFixAlertManager(private val context: Context) {
                 setSound(alertSoundUri, audioAttrs)
             }
 
+            val salonWorkerChannel = NotificationChannel(
+                CHANNEL_SALON_WORKER,
+                "Hair Salon Worker Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Rings on the salon worker phone when a customer books a 20-min slot"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 400, 150, 400)
+                setSound(alertSoundUri, audioAttrs)
+            }
+
+            val salonReminderChannel = NotificationChannel(
+                CHANNEL_SALON_CUSTOMER_REMINDER,
+                "Salon 5-Min Turn Reminders",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Rings on customer phone 5 minutes before their hair salon slot time"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 500, 150, 500, 150, 500)
+                setSound(alertSoundUri, audioAttrs)
+            }
+
             notificationManager.createNotificationChannel(adminChannel)
             notificationManager.createNotificationChannel(customerChannel)
             notificationManager.createNotificationChannel(technicianChannel)
+            notificationManager.createNotificationChannel(salonWorkerChannel)
+            notificationManager.createNotificationChannel(salonReminderChannel)
         }
     }
 
@@ -117,6 +144,26 @@ class ApnoFixAlertManager(private val context: Context) {
         postSystemNotification(
             channelId = CHANNEL_TECHNICIAN_JOB,
             notificationId = (System.currentTimeMillis() % 100000).toInt() + 200000,
+            title = title,
+            message = message
+        )
+        playAlertSoundAndVibrate()
+    }
+
+    fun triggerSalonWorkerAlert(title: String, message: String) {
+        postSystemNotification(
+            channelId = CHANNEL_SALON_WORKER,
+            notificationId = (System.currentTimeMillis() % 100000).toInt() + 300000,
+            title = title,
+            message = message
+        )
+        playAlertSoundAndVibrate()
+    }
+
+    fun triggerSalonCustomerReminderAlert(title: String, message: String) {
+        postSystemNotification(
+            channelId = CHANNEL_SALON_CUSTOMER_REMINDER,
+            notificationId = (System.currentTimeMillis() % 100000).toInt() + 400000,
             title = title,
             message = message
         )

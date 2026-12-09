@@ -596,6 +596,7 @@ fun AlertTopBanner(
                     containerColor = when {
                         it.isAdminAlert -> Color(0xFFB45309)
                         it.isTechnicianAlert -> StatusAvailable
+                        it.isSalonAlert -> Color(0xFF7C3AED)
                         else -> ApnoCobalt
                     }
                 ),

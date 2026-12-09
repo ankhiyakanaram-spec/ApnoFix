@@ -80,3 +80,48 @@ data class BookingEntity(
     val status: BookingStatus = BookingStatus.PENDING,
     val createdAtMillis: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "salon_workers")
+data class SalonWorkerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val workerCode: String,
+    val passcode: String,
+    val shopName: String,
+    val barberName: String,
+    val villageArea: String,
+    val phone: String,
+    val availability: WorkerAvailability = WorkerAvailability.AVAILABLE,
+    val openStartMinute: Int = 480,
+    val closeEndMinute: Int = 1200,
+    val slotDurationMinutes: Int = 20,
+    val blockedSlotKeys: String = ""
+)
+
+@Entity(tableName = "salon_services")
+data class SalonServiceItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val salonWorkerId: Int,
+    val name: String,
+    val priceInr: Int,
+    val durationMinutes: Int = 20,
+    val isActive: Boolean = true
+)
+
+@Entity(tableName = "salon_bookings")
+data class SalonBookingEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val salonWorkerId: Int,
+    val salonWorkerName: String,
+    val salonWorkerPhone: String,
+    val customerName: String,
+    val customerPhone: String,
+    val customerAddress: String,
+    val serviceNames: String,
+    val totalPriceInr: Int,
+    val dateKey: String,
+    val slotStartMinute: Int,
+    val slotLabel: String,
+    val slotEpochMillis: Long,
+    val status: BookingStatus = BookingStatus.PENDING,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
