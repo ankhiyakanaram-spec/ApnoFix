@@ -131,7 +131,11 @@ interface HostingerApiService {
         fun create(baseUrl: String): HostingerApiService? {
             val validUrl = normalizeHttpsBaseUrl(baseUrl) ?: return null
             val logger = HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.BASIC
+                level = if (com.example.BuildConfig.DEBUG) {
+                    HttpLoggingInterceptor.Level.BASIC
+                } else {
+                    HttpLoggingInterceptor.Level.NONE
+                }
             }
             val client = OkHttpClient.Builder()
                 .addInterceptor(logger)

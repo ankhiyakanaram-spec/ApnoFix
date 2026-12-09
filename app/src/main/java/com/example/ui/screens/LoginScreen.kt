@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.Manifest
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,7 +63,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.sim.SimPhoneCandidate
 import com.example.sim.SimPhoneDetector
 import com.example.ui.theme.ApnoCobalt
 import com.example.ui.theme.ApnoCobaltDark
@@ -86,8 +84,7 @@ fun LoginScreen(
     var phone by remember { mutableStateOf(initialPhone) }
     var address by remember { mutableStateOf(initialAddress) }
     var simVerified by remember { mutableStateOf(initialPhone.isNotBlank()) }
-    var simCandidates by remember { mutableStateOf<List<SimPhoneCandidate>>(emptyList()) }
-    var simStatusMessage by remember { mutableStateOf("Select your device SIM mobile number below") }
+    var simStatusMessage by remember { mutableStateOf("Tap 'Select SIM Number' to auto-fetch your mobile number") }
     var formError by remember { mutableStateOf<String?>(null) }
 
     val phoneHintLauncher = rememberLauncherForActivityResult(
@@ -107,84 +104,32 @@ fun LoginScreen(
             } catch (_: Exception) {
             }
         }
-        val subs = SimPhoneDetector.readActiveSimNumbers(context)
-        if (subs.isNotEmpty()) {
-            simCandidates = subs
-            phone = subs.first().number
-            simVerified = true
-            simStatusMessage = "Detected ${subs.size} SIM number(s) from device"
-        } else {
-            simStatusMessage = "Please select your device SIM number below (manual typing disabled)."
-        }
-    }
-
-    val readPhonePermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            val subs = SimPhoneDetector.readActiveSimNumbers(context)
-            if (subs.isNotEmpty()) {
-                simCandidates = subs
-                phone = subs.first().number
-                simVerified = true
-                simStatusMessage = "SIM auto-detected (${subs.first().carrierLabel})"
-            } else if (activity != null) {
-                SimPhoneDetector.requestGooglePhoneNumberHint(
-                    activity = activity,
-                    onIntentReady = { phoneHintLauncher.launch(it) },
-                    onUnavailable = {
-                        simStatusMessage = "No SIM number found on this device. Insert an active SIM card."
-                    }
-                )
-            }
-        } else {
-            simStatusMessage = "SIM permission needed to verify your device phone number."
-        }
+        simStatusMessage = "Please select your device SIM number below."
     }
 
     fun triggerSimAutoFetch() {
-        val subs = SimPhoneDetector.readActiveSimNumbers(context)
-        if (subs.isNotEmpty()) {
-            simCandidates = subs
-            phone = subs.first().number
-            simVerified = true
-            simStatusMessage = "SIM auto-detected (${subs.first().carrierLabel})"
-            return
-        }
         if (activity != null) {
             simStatusMessage = "Opening SIM phone number selector..."
             SimPhoneDetector.requestGooglePhoneNumberHint(
                 activity = activity,
                 onIntentReady = { request -> phoneHintLauncher.launch(request) },
                 onUnavailable = {
-                    if (!SimPhoneDetector.hasReadPhoneNumbersPermission(context)) {
-                        readPhonePermissionLauncher.launch(Manifest.permission.READ_PHONE_NUMBERS)
-                    } else {
-                        simStatusMessage = "Unable to detect SIM number. Ensure SIM card is active."
-                    }
+                    simStatusMessage = "Google SIM selector unavailable on this device."
                 }
             )
         }
     }
 
     LaunchedEffect(Unit) {
-        if (phone.isBlank()) {
-            val subs = SimPhoneDetector.readActiveSimNumbers(context)
-            if (subs.isNotEmpty()) {
-                simCandidates = subs
-                phone = subs.first().number
-                simVerified = true
-                simStatusMessage = "SIM auto-detected (${subs.first().carrierLabel})"
-            } else if (activity != null) {
-                simStatusMessage = "Opening SIM phone number selector..."
-                SimPhoneDetector.requestGooglePhoneNumberHint(
-                    activity = activity,
-                    onIntentReady = { phoneHintLauncher.launch(it) },
-                    onUnavailable = {
-                        simStatusMessage = "Tap 'Select SIM Number' to auto-fetch your mobile number."
-                    }
-                )
-            }
+        if (phone.isBlank() && activity != null) {
+            simStatusMessage = "Opening SIM phone number selector..."
+            SimPhoneDetector.requestGooglePhoneNumberHint(
+                activity = activity,
+                onIntentReady = { phoneHintLauncher.launch(it) },
+                onUnavailable = {
+                    simStatusMessage = "Tap 'Select SIM Number' to auto-fetch your mobile number."
+                }
+            )
         }
     }
 
@@ -273,24 +218,6 @@ fun LoginScreen(
                                 color = if (simVerified) StatusAvailable else ApnoCobaltDark,
                                 fontWeight = FontWeight.Medium
                             )
-                        }
-                    }
-
-                    if (simCandidates.size > 1) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            simCandidates.forEach { candidate ->
-                                FilterChip(
-                                    selected = phone == candidate.number,
-                                    onClick = {
-                                        phone = candidate.number
-                                        simVerified = true
-                                    },
-                                    label = { Text("${candidate.carrierLabel}: ${candidate.number}") }
-                                )
-                            }
                         }
                     }
 
