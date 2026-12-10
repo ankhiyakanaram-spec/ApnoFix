@@ -4,6 +4,7 @@ import com.squareup.moshi.Json
 
 data class BasicResponse(
     val ok: Boolean = false,
+    val id: Int? = null,
     val error: String? = null,
     val service: String? = null
 )
@@ -125,6 +126,7 @@ data class BootstrapResponse(
     @Json(name = "salon_workers") val salonWorkers: List<RemoteSalonWorkerDto> = emptyList(),
     @Json(name = "salon_services") val salonServices: List<RemoteSalonServiceDto> = emptyList(),
     @Json(name = "salon_bookings") val salonBookings: List<RemoteSalonBookingDto> = emptyList(),
+    val adminClaimed: Boolean = false,
     val error: String? = null
 )
 

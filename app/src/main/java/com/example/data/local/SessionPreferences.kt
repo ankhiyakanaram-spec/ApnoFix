@@ -18,17 +18,22 @@ data class UserSession(
     val phone: String = "",
     val address: String = "",
     val simVerified: Boolean = false,
-    val hostingerUrl: String = "",
+    val hostingerUrl: String = SessionPreferences.DEFAULT_HOSTINGER_URL,
     val adminPinHash: String = "",
+    val remoteAdminClaimed: Boolean = false,
     val adminBearerToken: String = "",
     val fcmToken: String = "",
     val activeSalonWorkerId: Int = -1,
     val activeSalonWorkerPhone: String = ""
 ) {
-    val isAdminPinClaimed: Boolean get() = adminPinHash.isNotBlank()
+    val isAdminPinClaimed: Boolean get() = adminPinHash.isNotBlank() || remoteAdminClaimed
 }
 
 class SessionPreferences(private val context: Context) {
+
+    companion object {
+        const val DEFAULT_HOSTINGER_URL = "https://exportdealer.in/apnofix-api/"
+    }
 
     private object Keys {
         val IS_LOGGED_IN = booleanPreferencesKey("is_logged_in")
@@ -38,6 +43,7 @@ class SessionPreferences(private val context: Context) {
         val SIM_VERIFIED = booleanPreferencesKey("sim_verified")
         val HOSTINGER_URL = stringPreferencesKey("hostinger_url")
         val ADMIN_PIN_HASH = stringPreferencesKey("admin_pin_hash")
+        val REMOTE_ADMIN_CLAIMED = booleanPreferencesKey("remote_admin_claimed")
         val ADMIN_BEARER_TOKEN = stringPreferencesKey("admin_bearer_token")
         val FCM_TOKEN = stringPreferencesKey("fcm_token")
         val ACTIVE_SALON_WORKER_ID = intPreferencesKey("active_salon_worker_id")
@@ -51,8 +57,9 @@ class SessionPreferences(private val context: Context) {
             phone = prefs[Keys.PHONE] ?: "",
             address = prefs[Keys.ADDRESS] ?: "",
             simVerified = prefs[Keys.SIM_VERIFIED] ?: false,
-            hostingerUrl = prefs[Keys.HOSTINGER_URL] ?: "",
+            hostingerUrl = prefs[Keys.HOSTINGER_URL]?.takeIf { it.isNotBlank() } ?: DEFAULT_HOSTINGER_URL,
             adminPinHash = prefs[Keys.ADMIN_PIN_HASH] ?: "",
+            remoteAdminClaimed = prefs[Keys.REMOTE_ADMIN_CLAIMED] ?: false,
             adminBearerToken = prefs[Keys.ADMIN_BEARER_TOKEN] ?: "",
             fcmToken = prefs[Keys.FCM_TOKEN] ?: "",
             activeSalonWorkerId = prefs[Keys.ACTIVE_SALON_WORKER_ID] ?: -1,
@@ -93,6 +100,13 @@ class SessionPreferences(private val context: Context) {
         val hash = sha256(pin)
         context.dataStore.edit { prefs ->
             prefs[Keys.ADMIN_PIN_HASH] = hash
+            prefs[Keys.REMOTE_ADMIN_CLAIMED] = true
+        }
+    }
+
+    suspend fun setRemoteAdminClaimed(claimed: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.REMOTE_ADMIN_CLAIMED] = claimed
         }
     }
 

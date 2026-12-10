@@ -273,7 +273,8 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
                             onDeleteSalonService = viewModel::deleteSalonServiceItem,
                             onUpdateSalonBookingStatus = viewModel::updateSalonBookingStatus,
                             onSaveSalonOffer = viewModel::saveSalonOfferByWorker,
-                            onTestSalonAlert = viewModel::testSalonWorkerAndReminderAlert
+                            onTestSalonAlert = viewModel::testSalonWorkerAndReminderAlert,
+                            onRefreshSilently = viewModel::refreshSalonSilently
                         )
 
                         AppTab.BOOKINGS -> BookingsScreen(

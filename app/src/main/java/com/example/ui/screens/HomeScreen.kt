@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.ServiceCategory
 import com.example.data.local.WorkerEntity
+import com.example.sim.SimPhoneDetector
 import com.example.ui.ApnoFixUiState
 import com.example.ui.components.BookingConfirmationSheet
 import com.example.ui.components.NewCustomerOfferCard
@@ -137,15 +138,17 @@ fun HomeScreen(
                     Icon(Icons.Filled.Sync, contentDescription = "Sync Hostinger")
                 }
 
-                IconButton(
-                    onClick = onOpenAdminTab,
-                    modifier = Modifier.testTag("quick_admin_button")
-                ) {
-                    Icon(
-                        Icons.Filled.AdminPanelSettings,
-                        contentDescription = "Owner Dashboard",
-                        tint = ApnoCobalt
-                    )
+                if (SimPhoneDetector.isOwnerSim(uiState.session.phone)) {
+                    IconButton(
+                        onClick = onOpenAdminTab,
+                        modifier = Modifier.testTag("quick_admin_button")
+                    ) {
+                        Icon(
+                            Icons.Filled.AdminPanelSettings,
+                            contentDescription = "Owner Dashboard",
+                            tint = ApnoCobalt
+                        )
+                    }
                 }
             }
         }

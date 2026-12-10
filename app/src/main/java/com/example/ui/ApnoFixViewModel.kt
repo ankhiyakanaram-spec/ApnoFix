@@ -195,9 +195,22 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             while (isActive) {
                 delay(8000)
-                val banner = repository.pollRemoteAlerts(isAdminMode = isAdminUnlocked.value)
+                val current = uiState.value
+                val session = current.session
+                val isOwnerDevice = isAdminUnlocked.value ||
+                    (SimPhoneDetector.isOwnerSim(session.phone) && session.adminBearerToken.isNotBlank())
+                val isSalonWorkerDevice = session.activeSalonWorkerId > 0 ||
+                    (session.phone.isNotBlank() && current.salonWorkers.any {
+                        it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(it.phone, session.phone)
+                    })
+                val banner = repository.pollRemoteAlerts(isAdminMode = isOwnerDevice)
                 if (banner != null) {
                     activeAlertBanner.value = banner
+                }
+                if (isOwnerDevice) {
+                    repository.syncOwnerLiveData()
+                } else if (isSalonWorkerDevice) {
+                    repository.syncSalonLiveData()
                 }
             }
         }
@@ -219,6 +232,11 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             isBusy.value = true
             repository.loginCustomer(name, phone, address, simVerified)
+            repository.syncFromHostingerIfConfigured()
+            val token = uiState.value.session.fcmToken
+            if (token.isNotBlank()) {
+                repository.saveAndRegisterFcmToken(token)
+            }
             isBusy.value = false
             statusMessage.value = "Welcome to ApnoFix, ${name.trim()}!"
         }
@@ -349,6 +367,12 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
             val res = repository.syncFromHostingerIfConfigured()
             isBusy.value = false
             statusMessage.value = res.getOrElse { it.message ?: "Local offline mode active" }
+        }
+    }
+
+    fun refreshSalonSilently() {
+        viewModelScope.launch {
+            repository.syncSalonLiveData()
         }
     }
 

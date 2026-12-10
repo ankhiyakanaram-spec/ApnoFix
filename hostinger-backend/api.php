@@ -7,6 +7,19 @@
 declare(strict_types=1);
 require_once __DIR__ . '/config.php';
 
+if (empty($_SERVER['HTTP_AUTHORIZATION'])) {
+    if (!empty($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])) {
+        $_SERVER['HTTP_AUTHORIZATION'] = $_SERVER['REDIRECT_HTTP_AUTHORIZATION'];
+    } elseif (function_exists('getallheaders')) {
+        foreach (getallheaders() as $headerName => $headerValue) {
+            if (strcasecmp((string) $headerName, 'Authorization') === 0 && !empty($headerValue)) {
+                $_SERVER['HTTP_AUTHORIZATION'] = $headerValue;
+                break;
+            }
+        }
+    }
+}
+
 const OWNER_REQUIRED_SIM_LAST10 = '6367163229';
 
 function normalizePhone10(string $raw): string {

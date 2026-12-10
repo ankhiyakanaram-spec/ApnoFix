@@ -32,6 +32,9 @@ interface ApnoFixDao {
     @Query("DELETE FROM workers WHERE id = :workerId")
     suspend fun deleteWorker(workerId: Int)
 
+    @Query("DELETE FROM workers")
+    suspend fun deleteAllWorkers()
+
     @Query("SELECT COUNT(*) FROM workers")
     suspend fun countWorkers(): Int
 
@@ -89,6 +92,12 @@ interface ApnoFixDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBooking(booking: BookingEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBookings(bookings: List<BookingEntity>)
+
+    @Query("DELETE FROM bookings WHERE id = :bookingId")
+    suspend fun deleteBookingById(bookingId: Int)
+
     @Query("UPDATE bookings SET status = :status WHERE id = :bookingId")
     suspend fun updateBookingStatus(bookingId: Int, status: BookingStatus)
 
@@ -120,6 +129,9 @@ interface ApnoFixDao {
     @Query("DELETE FROM salon_workers WHERE id = :id")
     suspend fun deleteSalonWorker(id: Int)
 
+    @Query("DELETE FROM salon_workers")
+    suspend fun deleteAllSalonWorkers()
+
     @Query("UPDATE salon_workers SET availability = :availability WHERE id = :workerId")
     suspend fun updateSalonWorkerAvailability(workerId: Int, availability: WorkerAvailability)
 
@@ -139,12 +151,18 @@ interface ApnoFixDao {
     @Query("DELETE FROM salon_services WHERE id = :id")
     suspend fun deleteSalonService(id: Int)
 
+    @Query("DELETE FROM salon_services")
+    suspend fun deleteAllSalonServices()
+
     // Hair Salon Slot Bookings
     @Query("SELECT * FROM salon_bookings ORDER BY slotEpochMillis DESC, id DESC")
     fun observeAllSalonBookings(): Flow<List<SalonBookingEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSalonBooking(booking: SalonBookingEntity): Long
+
+    @Query("DELETE FROM salon_bookings WHERE id = :bookingId")
+    suspend fun deleteSalonBookingById(bookingId: Int)
 
     @Query("UPDATE salon_bookings SET status = :status WHERE id = :bookingId")
     suspend fun updateSalonBookingStatus(bookingId: Int, status: BookingStatus)

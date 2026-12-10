@@ -143,12 +143,28 @@ fun SalonScreen(
     onDeleteSalonService: (Int, SalonWorkerEntity) -> Unit,
     onUpdateSalonBookingStatus: (Int, BookingStatus, SalonWorkerEntity?) -> Unit,
     onSaveSalonOffer: (OfferEntity, SalonWorkerEntity) -> Unit,
-    onTestSalonAlert: (isReminder: Boolean) -> Unit
+    onTestSalonAlert: (isReminder: Boolean) -> Unit,
+    onRefreshSilently: () -> Unit = {}
 ) {
+    val isRegisteredSalonWorker = remember(uiState.salonWorkers, uiState.session.phone) {
+        uiState.session.phone.isNotBlank() && uiState.salonWorkers.any {
+            it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(uiState.session.phone, it.phone)
+        }
+    }
     var workerDeskMode by remember { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) {
+        onRefreshSilently()
+    }
+
+    LaunchedEffect(isRegisteredSalonWorker) {
+        if (!isRegisteredSalonWorker) {
+            workerDeskMode = false
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top Header Mode Switcher (Customer Booking vs Salon Worker Desk)
+        // Top Header Mode Switcher (Worker Login shown ONLY to registered Salon Worker phone)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -163,26 +179,30 @@ fun SalonScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (workerDeskMode) "Worker Login (Auto Mobile + PIN)" else "20-Min Fixed Slots • No Waiting",
+                    text = if (workerDeskMode && isRegisteredSalonWorker) "Salon Worker Desk & Controls" else "20-Min Fixed Slots • No Waiting",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(
-                    selected = !workerDeskMode,
-                    onClick = { workerDeskMode = false },
-                    label = { Text("Book Slot") }
-                )
-                FilterChip(
-                    selected = workerDeskMode,
-                    onClick = { workerDeskMode = true },
-                    label = { Text("Worker Login") }
-                )
+            if (isRegisteredSalonWorker) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = !workerDeskMode,
+                        onClick = { workerDeskMode = false },
+                        label = { Text("Book Slot") }
+                    )
+                    FilterChip(
+                        selected = workerDeskMode,
+                        onClick = { workerDeskMode = true },
+                        label = {
+                            Text(if (uiState.loggedInSalonWorker != null) "Worker Desk" else "Worker Login")
+                        }
+                    )
+                }
             }
         }
 
-        if (workerDeskMode) {
+        if (workerDeskMode && isRegisteredSalonWorker) {
             SalonWorkerDeskView(
                 uiState = uiState,
                 onLogin = onLoginSalonWorker,

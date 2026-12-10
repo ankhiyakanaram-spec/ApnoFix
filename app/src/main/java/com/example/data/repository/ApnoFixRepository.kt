@@ -18,9 +18,11 @@ import com.example.data.local.UserSession
 import com.example.data.local.WorkerAvailability
 import com.example.data.local.WorkerEntity
 import com.example.data.remote.HostingerApiService
+import com.example.data.remote.RemoteBookingDto
 import com.example.sim.SimPhoneDetector
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import retrofit2.HttpException
 import kotlin.math.roundToInt
 
 class ApnoFixRepository(
@@ -228,6 +230,15 @@ class ApnoFixRepository(
         val isTechnician = dao.observeAllWorkers().first().any {
             SimPhoneDetector.isSamePhone(it.phone, phone)
         }
+        val isSalonWorker = dao.getAllSalonWorkersSync().any {
+            it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(it.phone, phone)
+        }
+        val fcmRole = when {
+            SimPhoneDetector.isOwnerSim(phone) -> "ADMIN"
+            isSalonWorker -> "SALON_WORKER"
+            isTechnician -> "TECHNICIAN"
+            else -> "CUSTOMER"
+        }
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
             runCatching {
                 api.loginCustomer(
@@ -241,7 +252,7 @@ class ApnoFixRepository(
                 if (session.fcmToken.isNotBlank()) {
                     api.registerFcmToken(
                         mapOf(
-                            "role" to if (isTechnician) "TECHNICIAN" else "CUSTOMER",
+                            "role" to fcmRole,
                             "phone" to phone,
                             "fcm_token" to session.fcmToken
                         )
@@ -265,6 +276,7 @@ class ApnoFixRepository(
             if (!res.ok) throw IllegalStateException(res.error ?: "Sync failed")
 
             if (res.workers.isNotEmpty()) {
+                dao.deleteAllWorkers()
                 dao.insertWorkers(
                     res.workers.map { w ->
                         WorkerEntity(
@@ -333,6 +345,7 @@ class ApnoFixRepository(
             }
 
             if (res.salonWorkers.isNotEmpty()) {
+                dao.deleteAllSalonWorkers()
                 dao.insertSalonWorkers(
                     res.salonWorkers.map { sw ->
                         SalonWorkerEntity(
@@ -355,6 +368,7 @@ class ApnoFixRepository(
             }
 
             if (res.salonServices.isNotEmpty()) {
+                dao.deleteAllSalonServices()
                 dao.insertSalonServices(
                     res.salonServices.map { ss ->
                         SalonServiceItemEntity(
@@ -367,6 +381,12 @@ class ApnoFixRepository(
                         )
                     }
                 )
+            }
+
+            prefs.setRemoteAdminClaimed(res.adminClaimed)
+
+            if (res.bookings.isNotEmpty()) {
+                dao.insertBookings(res.bookings.map { it.toEntity() })
             }
 
             if (res.salonBookings.isNotEmpty()) {
@@ -393,9 +413,79 @@ class ApnoFixRepository(
                 }
             }
 
+            if (session.adminBearerToken.isNotBlank() && SimPhoneDetector.isOwnerSim(session.phone)) {
+                syncAdminBookingsInternal(api, session.adminBearerToken)
+            }
+
             "Synced ${res.workers.size} workers & ${res.salonWorkers.size} salon workers"
         }
     }
+
+    private suspend fun syncAdminBookingsInternal(api: HostingerApiService, bearerToken: String) {
+        if (bearerToken.isBlank()) return
+        runCatching {
+            val adminRes = api.adminBookings("Bearer $bearerToken")
+            if (adminRes.ok && adminRes.bookings.isNotEmpty()) {
+                dao.insertBookings(adminRes.bookings.map { it.toEntity() })
+            }
+        }
+    }
+
+    suspend fun syncOwnerLiveData() {
+        val session = prefs.sessionFlow.first()
+        if (!SimPhoneDetector.isOwnerSim(session.phone)) return
+        val api = HostingerApiService.create(session.hostingerUrl) ?: return
+        runCatching {
+            val res = api.bootstrap(session.phone)
+            if (res.ok) {
+                prefs.setRemoteAdminClaimed(res.adminClaimed)
+                res.salonBookings.forEach { sb ->
+                    dao.insertSalonBooking(
+                        SalonBookingEntity(
+                            id = sb.id,
+                            salonWorkerId = sb.salonWorkerId,
+                            salonWorkerName = sb.salonWorkerName,
+                            salonWorkerPhone = sb.salonWorkerPhone,
+                            customerName = sb.customerName,
+                            customerPhone = sb.customerPhone,
+                            customerAddress = sb.customerAddress,
+                            serviceNames = sb.serviceNames,
+                            totalPriceInr = sb.totalPriceInr,
+                            dateKey = sb.dateKey,
+                            slotStartMinute = sb.slotStartMinute,
+                            slotLabel = sb.slotLabel,
+                            slotEpochMillis = sb.slotEpochMillis,
+                            status = BookingStatus.entries.firstOrNull { it.name == sb.status }
+                                ?: BookingStatus.PENDING
+                        )
+                    )
+                }
+            }
+        }
+        if (session.adminBearerToken.isNotBlank()) {
+            syncAdminBookingsInternal(api, session.adminBearerToken)
+        }
+    }
+
+    suspend fun syncSalonLiveData() {
+        syncFromHostingerIfConfigured()
+    }
+
+    private fun RemoteBookingDto.toEntity(): BookingEntity = BookingEntity(
+        id = id,
+        customerName = customerName,
+        customerPhone = customerPhone,
+        customerAddress = customerAddress,
+        workerId = workerId,
+        workerName = workerName,
+        category = ServiceCategory.entries.firstOrNull { it.name == category } ?: ServiceCategory.ELECTRICIAN,
+        problemNote = problemNote,
+        preferredSlot = preferredSlot,
+        appliedOfferCode = appliedOfferCode,
+        discountInr = discountInr,
+        estimatedVisitInr = estimatedVisitInr,
+        status = BookingStatus.entries.firstOrNull { it.name == status } ?: BookingStatus.PENDING
+    )
 
     suspend fun createBooking(
         worker: WorkerEntity,
@@ -431,10 +521,10 @@ class ApnoFixRepository(
         )
 
         val insertedId = dao.insertBooking(booking).toInt()
-        val saved = booking.copy(id = insertedId)
+        var saved = booking.copy(id = insertedId)
 
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
-            runCatching {
+            val remoteRes = runCatching {
                 api.createBooking(
                     mapOf(
                         "customer_name" to session.name,
@@ -445,18 +535,33 @@ class ApnoFixRepository(
                         "preferred_slot" to preferredSlot
                     )
                 )
+            }.getOrNull()
+            val remoteId = remoteRes?.bookingId
+            if (remoteRes?.ok == true && remoteId != null && remoteId > 0 && remoteId != insertedId) {
+                dao.deleteBookingById(insertedId)
+                saved = booking.copy(id = remoteId)
+                dao.insertBooking(saved)
             }
         }
 
-        val alertTitle = "New Booking Alert - ApnoFix"
-        val alertMessage = "${session.name} (${session.phone}) booked ${worker.name} at ${session.address}"
-        alertManager.triggerAdminBookingAlert(alertTitle, alertMessage)
+        val banner = if (SimPhoneDetector.isOwnerSim(session.phone)) {
+            val alertTitle = "New Booking Alert - ApnoFix"
+            val alertMessage = "${session.name} (${session.phone}) booked ${worker.name} at ${session.address}"
+            alertManager.triggerAdminBookingAlert(alertTitle, alertMessage)
+            InAppAlertBanner(
+                isAdminAlert = true,
+                title = alertTitle,
+                message = alertMessage
+            )
+        } else {
+            InAppAlertBanner(
+                isAdminAlert = false,
+                title = "Booking Confirmed - ApnoFix",
+                message = "Aapki ${worker.name} ki booking #${saved.id} save ho gayi hai. Owner jald hi technician bhejenge."
+            )
+        }
 
-        return saved to InAppAlertBanner(
-            isAdminAlert = true,
-            title = alertTitle,
-            message = alertMessage
-        )
+        return saved to banner
     }
 
     suspend fun dispatchTechnician(booking: BookingEntity): InAppAlertBanner {
@@ -524,7 +629,7 @@ class ApnoFixRepository(
         val session = prefs.sessionFlow.first()
         if (session.adminBearerToken.isNotBlank()) {
             HostingerApiService.create(session.hostingerUrl)?.let { api ->
-                runCatching {
+                val remoteOk = runCatching {
                     api.adminSaveWorker(
                         bearer = "Bearer ${session.adminBearerToken}",
                         body = mapOf(
@@ -540,6 +645,9 @@ class ApnoFixRepository(
                             "bio" to worker.bio
                         )
                     )
+                }.getOrNull()?.ok == true
+                if (remoteOk) {
+                    syncFromHostingerIfConfigured()
                 }
             }
         }
@@ -677,14 +785,10 @@ class ApnoFixRepository(
         }
 
         val session = prefs.sessionFlow.first()
-        if (!session.isAdminPinClaimed) {
-            prefs.saveAdminPinHash(pin)
-        } else if (!prefs.verifyPin(pin, session.adminPinHash)) {
-            return Result.failure(IllegalArgumentException("Incorrect Owner PIN"))
-        }
-
         val normalizedOwnerPhone = SimPhoneDetector.normalizeIndianPhone(verifiedOwnerPhone)
-        HostingerApiService.create(session.hostingerUrl)?.let { api ->
+        val api = HostingerApiService.create(session.hostingerUrl)
+
+        if (api != null) {
             val remoteResult = runCatching {
                 api.adminClaimOrLogin(
                     mapOf(
@@ -693,14 +797,21 @@ class ApnoFixRepository(
                     )
                 )
             }
-            remoteResult.onSuccess { res ->
+            val remoteException = remoteResult.exceptionOrNull()
+            if (remoteException is HttpException && remoteException.code() in listOf(400, 401, 403)) {
+                return Result.failure(IllegalArgumentException("Incorrect Owner PIN"))
+            }
+            val res = remoteResult.getOrNull()
+            if (res != null) {
                 if (!res.ok) {
                     return Result.failure(
-                        IllegalStateException(res.error ?: "Owner authentication failed on server")
+                        IllegalStateException(res.error ?: "Incorrect Owner PIN")
                     )
                 }
+                prefs.saveAdminPinHash(pin)
                 if (!res.token.isNullOrBlank()) {
                     prefs.saveAdminToken(res.token)
+                    syncAdminBookingsInternal(api, res.token)
                 }
                 if (session.fcmToken.isNotBlank()) {
                     runCatching {
@@ -713,7 +824,15 @@ class ApnoFixRepository(
                         )
                     }
                 }
+                return Result.success(Unit)
             }
+        }
+
+        // Offline fallback when server is unreachable
+        if (!session.isAdminPinClaimed) {
+            prefs.saveAdminPinHash(pin)
+        } else if (session.adminPinHash.isBlank() || !prefs.verifyPin(pin, session.adminPinHash)) {
+            return Result.failure(IllegalArgumentException("Incorrect Owner PIN"))
         }
         return Result.success(Unit)
     }
@@ -724,12 +843,21 @@ class ApnoFixRepository(
         val isTechnician = dao.observeAllWorkers().first().any {
             SimPhoneDetector.isSamePhone(it.phone, session.phone)
         }
+        val isSalonWorker = dao.getAllSalonWorkersSync().any {
+            it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(it.phone, session.phone)
+        }
+        val fcmRole = when {
+            SimPhoneDetector.isOwnerSim(session.phone) -> "ADMIN"
+            isSalonWorker -> "SALON_WORKER"
+            isTechnician -> "TECHNICIAN"
+            else -> "CUSTOMER"
+        }
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
             if (session.phone.isNotBlank()) {
                 runCatching {
                     api.registerFcmToken(
                         mapOf(
-                            "role" to if (isTechnician) "TECHNICIAN" else "CUSTOMER",
+                            "role" to fcmRole,
                             "phone" to session.phone,
                             "fcm_token" to token
                         )
@@ -763,11 +891,15 @@ class ApnoFixRepository(
         val isTechnician = !isAdminMode && dao.observeAllWorkers().first().any {
             SimPhoneDetector.isSamePhone(it.phone, session.phone)
         }
+        val isSalonWorker = !isAdminMode && dao.getAllSalonWorkersSync().any {
+            it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(it.phone, session.phone)
+        }
 
         return runCatching {
             val res = api.pollAlerts(
                 role = when {
                     isAdminMode -> "ADMIN"
+                    isSalonWorker -> "SALON_WORKER"
                     isTechnician -> "TECHNICIAN"
                     else -> "CUSTOMER"
                 },
@@ -863,14 +995,11 @@ class ApnoFixRepository(
             status = BookingStatus.PENDING
         )
         val newId = dao.insertSalonBooking(draft).toInt()
-        val saved = draft.copy(id = newId)
-
-        // Schedule exact 5-minute before slot ring & notification on Customer phone
-        SalonReminderScheduler.scheduleFiveMinuteBeforeSlot(appContext, saved)
+        var saved = draft.copy(id = newId)
 
         // Alert ONLY goes to Salon Worker (NEVER to Owner!)
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
-            runCatching {
+            val remoteRes = runCatching {
                 api.createSalonBooking(
                     mapOf(
                         "salon_worker_id" to worker.id,
@@ -887,8 +1016,17 @@ class ApnoFixRepository(
                         "slot_epoch_millis" to slotEpochMillis
                     )
                 )
+            }.getOrNull()
+            val remoteId = remoteRes?.bookingId
+            if (remoteRes?.ok == true && remoteId != null && remoteId > 0 && remoteId != newId) {
+                dao.deleteSalonBookingById(newId)
+                saved = draft.copy(id = remoteId)
+                dao.insertSalonBooking(saved)
             }
         }
+
+        // Schedule exact 5-minute before slot ring & notification on Customer phone
+        SalonReminderScheduler.scheduleFiveMinuteBeforeSlot(appContext, saved)
 
         val isWorkerDevice = session.activeSalonWorkerId == worker.id ||
             SimPhoneDetector.isSamePhone(session.phone, worker.phone)
@@ -978,7 +1116,7 @@ class ApnoFixRepository(
         val session = prefs.sessionFlow.first()
         val verifiedPhone = session.activeSalonWorkerPhone.ifBlank { session.phone }
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
-            runCatching {
+            val remoteOk = runCatching {
                 api.salonWorkerUpdate(
                     mapOf(
                         "id" to worker.id,
@@ -992,6 +1130,9 @@ class ApnoFixRepository(
                         "service_is_active" to item.isActive
                     )
                 )
+            }.getOrNull()?.ok == true
+            if (remoteOk) {
+                syncFromHostingerIfConfigured()
             }
         }
     }
@@ -1078,7 +1219,7 @@ class ApnoFixRepository(
         val session = prefs.sessionFlow.first()
         if (session.adminBearerToken.isNotBlank()) {
             HostingerApiService.create(session.hostingerUrl)?.let { api ->
-                runCatching {
+                val remoteOk = runCatching {
                     api.adminSaveSalonWorker(
                         bearer = "Bearer ${session.adminBearerToken}",
                         body = mapOf(
@@ -1095,6 +1236,9 @@ class ApnoFixRepository(
                             "slot_duration_minutes" to worker.slotDurationMinutes
                         )
                     )
+                }.getOrNull()?.ok == true
+                if (remoteOk) {
+                    syncFromHostingerIfConfigured()
                 }
             }
         }
