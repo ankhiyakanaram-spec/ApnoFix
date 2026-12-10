@@ -27,12 +27,14 @@ import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -43,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BookingEntity
@@ -67,7 +70,8 @@ fun BookingsScreen(
     onToggleTechAvailability: (Int, WorkerAvailability) -> Unit,
     onMarkJobCompleted: (Int) -> Unit,
     onCancelSalonBooking: (Int) -> Unit,
-    onRefreshSilently: () -> Unit = {}
+    onRefreshSilently: () -> Unit = {},
+    onManualSync: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val bookings = uiState.customerBookings
@@ -107,13 +111,24 @@ fun BookingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            OutlinedButton(
-                onClick = if (techWorker != null) onSimulateTechnicianAlert else onSimulateVisitAlert,
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.size(6.dp))
-                Text(if (techWorker != null) "Tech Ring" else "Test Alert")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onManualSync,
+                    modifier = Modifier.testTag("bookings_sync_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Sync,
+                        contentDescription = "Sync Dispatched Visits"
+                    )
+                }
+                OutlinedButton(
+                    onClick = if (techWorker != null) onSimulateTechnicianAlert else onSimulateVisitAlert,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text(if (techWorker != null) "Tech Ring" else "Test Alert")
+                }
             }
         }
 

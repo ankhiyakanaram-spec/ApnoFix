@@ -568,34 +568,74 @@ class ApnoFixRepository(
         return saved to banner
     }
 
-    suspend fun dispatchTechnician(booking: BookingEntity) {
-        dao.updateBookingStatus(booking.id, BookingStatus.DISPATCHED)
+    suspend fun dispatchTechnician(booking: BookingEntity): Result<Unit> {
         val session = prefs.sessionFlow.first()
-        if (session.adminBearerToken.isNotBlank()) {
-            HostingerApiService.create(session.hostingerUrl)?.let { api ->
-                runCatching {
-                    api.adminDispatchBooking(
-                        bearer = "Bearer ${session.adminBearerToken}",
-                        body = mapOf("booking_id" to booking.id)
+        val api = HostingerApiService.create(session.hostingerUrl)
+        if (api != null) {
+            if (session.adminBearerToken.isBlank()) {
+                return Result.failure(
+                    IllegalStateException("Owner session expire ho gaya hai — Lock icon par tap karke Owner PIN dubara dalein.")
+                )
+            }
+            val remoteResult = runCatching {
+                api.adminDispatchBooking(
+                    bearer = "Bearer ${session.adminBearerToken}",
+                    body = mapOf("booking_id" to booking.id)
+                )
+            }
+            val err = remoteResult.exceptionOrNull()
+            if (err != null) {
+                if (err is HttpException && err.code() == 401) {
+                    prefs.saveAdminToken("")
+                    return Result.failure(
+                        IllegalStateException("Owner session expire ho gaya hai — dubara PIN daalkar Dispatch karein.")
                     )
                 }
+                if (err is HttpException && err.code() == 404) {
+                    return Result.failure(
+                        IllegalStateException("Booking #${booking.id} server par nahi mili — Sync karke dubara try karein.")
+                    )
+                }
+                return Result.failure(
+                    IllegalStateException("Server dispatch fail hua (${err.message ?: "network error"}) — internet check karke dubara try karein.")
+                )
             }
+            val res = remoteResult.getOrNull()
+            if (res == null || !res.ok) {
+                return Result.failure(
+                    IllegalStateException(res?.error ?: "Server ne dispatch confirm nahi kiya.")
+                )
+            }
+            dao.updateBookingStatus(booking.id, BookingStatus.DISPATCHED)
+            syncAdminBookingsInternal(api, session.adminBearerToken)
+            return Result.success(Unit)
         }
+
+        dao.updateBookingStatus(booking.id, BookingStatus.DISPATCHED)
+        return Result.success(Unit)
     }
 
-    suspend fun updateBookingStatus(bookingId: Int, status: BookingStatus) {
-        dao.updateBookingStatus(bookingId, status)
+    suspend fun updateBookingStatus(bookingId: Int, status: BookingStatus): Result<Unit> {
         val session = prefs.sessionFlow.first()
-        HostingerApiService.create(session.hostingerUrl)?.let { api ->
+        val api = HostingerApiService.create(session.hostingerUrl)
+        if (api != null) {
             if (session.adminBearerToken.isNotBlank()) {
-                runCatching {
+                val res = runCatching {
                     api.adminUpdateBookingStatus(
                         bearer = "Bearer ${session.adminBearerToken}",
                         body = mapOf("booking_id" to bookingId, "status" to status.name)
                     )
                 }
+                val err = res.exceptionOrNull()
+                if (err is HttpException && err.code() == 401) {
+                    prefs.saveAdminToken("")
+                    return Result.failure(IllegalStateException("Owner session expire ho gaya hai — dubara PIN dalein."))
+                }
+                if (err != null || res.getOrNull()?.ok != true) {
+                    return Result.failure(IllegalStateException(res.getOrNull()?.error ?: err?.message ?: "Status update failed"))
+                }
             } else if (status == BookingStatus.COMPLETED && session.phone.isNotBlank()) {
-                runCatching {
+                val res = runCatching {
                     api.technicianBookingStatus(
                         body = mapOf(
                             "booking_id" to bookingId,
@@ -604,37 +644,56 @@ class ApnoFixRepository(
                         )
                     )
                 }
-            }
-        }
-    }
-
-    suspend fun saveWorker(worker: WorkerEntity) {
-        dao.insertWorker(worker)
-        val session = prefs.sessionFlow.first()
-        if (session.adminBearerToken.isNotBlank()) {
-            HostingerApiService.create(session.hostingerUrl)?.let { api ->
-                val remoteOk = runCatching {
-                    api.adminSaveWorker(
-                        bearer = "Bearer ${session.adminBearerToken}",
-                        body = mapOf(
-                            "id" to worker.id,
-                            "name" to worker.name,
-                            "category" to worker.category.name,
-                            "specialty" to worker.specialty,
-                            "village_area" to worker.villageArea,
-                            "phone" to worker.phone,
-                            "experience_years" to worker.experienceYears,
-                            "visit_charge_inr" to worker.visitChargeInr,
-                            "availability" to worker.availability.name,
-                            "bio" to worker.bio
-                        )
-                    )
-                }.getOrNull()?.ok == true
-                if (remoteOk) {
-                    syncFromHostingerIfConfigured()
+                val err = res.exceptionOrNull()
+                if (err != null || res.getOrNull()?.ok != true) {
+                    return Result.failure(IllegalStateException(res.getOrNull()?.error ?: err?.message ?: "Could not mark completed on server"))
                 }
             }
         }
+        dao.updateBookingStatus(bookingId, status)
+        return Result.success(Unit)
+    }
+
+    suspend fun saveWorker(worker: WorkerEntity): Result<Unit> {
+        val session = prefs.sessionFlow.first()
+        val api = HostingerApiService.create(session.hostingerUrl)
+        if (api != null) {
+            if (session.adminBearerToken.isBlank()) {
+                return Result.failure(IllegalStateException("Owner session expire ho gaya hai — dubara PIN dalein."))
+            }
+            val remoteResult = runCatching {
+                api.adminSaveWorker(
+                    bearer = "Bearer ${session.adminBearerToken}",
+                    body = mapOf(
+                        "id" to worker.id,
+                        "name" to worker.name,
+                        "category" to worker.category.name,
+                        "specialty" to worker.specialty,
+                        "village_area" to worker.villageArea,
+                        "phone" to worker.phone,
+                        "experience_years" to worker.experienceYears,
+                        "visit_charge_inr" to worker.visitChargeInr,
+                        "availability" to worker.availability.name,
+                        "bio" to worker.bio
+                    )
+                )
+            }
+            val err = remoteResult.exceptionOrNull()
+            if (err is HttpException && err.code() == 401) {
+                prefs.saveAdminToken("")
+                return Result.failure(IllegalStateException("Owner session expire ho gaya hai — dubara PIN dalein."))
+            }
+            val res = remoteResult.getOrNull()
+            if (err != null || res == null || !res.ok) {
+                return Result.failure(IllegalStateException(res?.error ?: err?.message ?: "Worker save failed on server"))
+            }
+            val savedWorker = if ((res.id ?: 0) > 0) worker.copy(id = res.id!!) else worker
+            dao.insertWorker(savedWorker)
+            syncFromHostingerIfConfigured()
+            return Result.success(Unit)
+        }
+        dao.insertWorker(worker)
+        return Result.success(Unit)
     }
 
     suspend fun toggleWorkerAvailability(workerId: Int, availability: WorkerAvailability) {
@@ -908,6 +967,12 @@ class ApnoFixRepository(
                 }
                 firstAlert.targetRole.equals("TECHNICIAN", ignoreCase = true) -> {
                     alertManager.triggerTechnicianJobAlert(firstAlert.title, firstAlert.message)
+                    syncFromHostingerIfConfigured()
+                    ensureTechnicianDispatchInLocalDb(
+                        bookingId = firstAlert.bookingId,
+                        message = firstAlert.message,
+                        sessionPhone = session.phone
+                    )
                     InAppAlertBanner(
                         isAdminAlert = false,
                         isTechnicianAlert = true,
@@ -917,6 +982,7 @@ class ApnoFixRepository(
                 }
                 firstAlert.targetRole.equals("SALON_WORKER", ignoreCase = true) -> {
                     alertManager.triggerSalonWorkerAlert(firstAlert.title, firstAlert.message)
+                    syncFromHostingerIfConfigured()
                     null
                 }
                 firstAlert.targetRole.equals("SALON_REMINDER", ignoreCase = true) -> {
@@ -930,10 +996,30 @@ class ApnoFixRepository(
                 }
                 else -> {
                     alertManager.triggerCustomerVisitAlert(firstAlert.title, firstAlert.message)
+                    syncFromHostingerIfConfigured()
                     InAppAlertBanner(isAdminAlert = false, title = firstAlert.title, message = firstAlert.message)
                 }
             }
         }.getOrNull()
+    }
+
+    suspend fun ensureTechnicianDispatchInLocalDb(
+        bookingId: Int?,
+        message: String,
+        sessionPhone: String
+    ) {
+        if (sessionPhone.isBlank()) return
+        val matchedWorker = dao.observeAllWorkers().first().firstOrNull {
+            it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(it.phone, sessionPhone)
+        } ?: return
+
+        val parsed = parseTechnicianDispatchAlertMessage(bookingId, message, matchedWorker) ?: return
+        val existing = dao.getBookingById(parsed.id)
+        if (existing == null) {
+            dao.insertBooking(parsed)
+        } else if (existing.status == BookingStatus.PENDING) {
+            dao.updateBookingStatus(existing.id, BookingStatus.DISPATCHED)
+        }
     }
 
     // ==================== HAIR SALON OPERATIONS ====================
@@ -1245,6 +1331,52 @@ class ApnoFixRepository(
                     )
                 }
             }
+        }
+    }
+
+    companion object {
+        private val TECH_DISPATCH_REGEX = Regex(
+            """^Job\s*#(\d+):\s*Visit\s+(.+?)\s*\(([^)]+)\)\s+at\s+(.+)\s+-\s+(.*)$""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+
+        fun parseTechnicianDispatchAlertMessage(
+            bookingId: Int?,
+            message: String,
+            worker: WorkerEntity
+        ): BookingEntity? {
+            val trimmed = message.trim()
+            val match = TECH_DISPATCH_REGEX.find(trimmed)
+            if (match != null) {
+                val parsedId = bookingId?.takeIf { it > 0 } ?: match.groupValues[1].toIntOrNull() ?: return null
+                return BookingEntity(
+                    id = parsedId,
+                    customerName = match.groupValues[2].trim().ifBlank { "Customer" },
+                    customerPhone = match.groupValues[3].trim(),
+                    customerAddress = match.groupValues[4].trim().ifBlank { trimmed },
+                    workerId = worker.id,
+                    workerName = worker.name,
+                    category = worker.category,
+                    problemNote = match.groupValues[5].trim().ifBlank { worker.specialty },
+                    preferredSlot = "Today - Immediate",
+                    estimatedVisitInr = worker.visitChargeInr,
+                    status = BookingStatus.DISPATCHED
+                )
+            }
+            val fallbackId = bookingId?.takeIf { it > 0 } ?: return null
+            return BookingEntity(
+                id = fallbackId,
+                customerName = "Customer",
+                customerPhone = "",
+                customerAddress = trimmed.ifBlank { "Owner dispatched visit #$fallbackId" },
+                workerId = worker.id,
+                workerName = worker.name,
+                category = worker.category,
+                problemNote = worker.specialty,
+                preferredSlot = "Today - Immediate",
+                estimatedVisitInr = worker.visitChargeInr,
+                status = BookingStatus.DISPATCHED
+            )
         }
     }
 }

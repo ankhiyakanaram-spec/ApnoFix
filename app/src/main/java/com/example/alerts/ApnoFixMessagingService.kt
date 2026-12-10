@@ -52,6 +52,22 @@ class ApnoFixMessagingService : FirebaseMessagingService() {
             }
             type.equals("TECHNICIAN_JOB", ignoreCase = true) -> {
                 alertManager.triggerTechnicianJobAlert(title, body)
+                val prefs = SessionPreferences(applicationContext)
+                scope.launch {
+                    val session = prefs.sessionFlow.first()
+                    val repo = com.example.data.repository.ApnoFixRepository(
+                        appContext = applicationContext,
+                        dao = com.example.data.local.ApnoFixDatabase.getInstance(applicationContext).dao(),
+                        prefs = prefs,
+                        alertManager = alertManager
+                    )
+                    repo.syncFromHostingerIfConfigured()
+                    repo.ensureTechnicianDispatchInLocalDb(
+                        bookingId = message.data["booking_id"]?.toIntOrNull(),
+                        message = body,
+                        sessionPhone = session.phone
+                    )
+                }
             }
             type.equals("SALON_WORKER", ignoreCase = true) -> {
                 alertManager.triggerSalonWorkerAlert(title, body)

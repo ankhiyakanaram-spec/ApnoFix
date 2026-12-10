@@ -77,18 +77,32 @@ data class ApnoFixUiState(
     val technicianDispatchedBookings: List<BookingEntity>
         get() {
             val workerIds = matchedTechnicianWorkers.map { it.id }.toSet()
-            if (workerIds.isEmpty()) return emptyList()
+            val workerNames = matchedTechnicianWorkers
+                .map { it.name.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            if (workerIds.isEmpty() && workerNames.isEmpty()) return emptyList()
             return allBookings
-                .filter { it.workerId in workerIds && it.status == BookingStatus.DISPATCHED }
+                .filter {
+                    (it.workerId in workerIds || it.workerName.trim().lowercase() in workerNames) &&
+                        it.status == BookingStatus.DISPATCHED
+                }
                 .sortedByDescending { it.createdAtMillis }
         }
 
     val technicianCompletedBookings: List<BookingEntity>
         get() {
             val workerIds = matchedTechnicianWorkers.map { it.id }.toSet()
-            if (workerIds.isEmpty()) return emptyList()
+            val workerNames = matchedTechnicianWorkers
+                .map { it.name.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            if (workerIds.isEmpty() && workerNames.isEmpty()) return emptyList()
             return allBookings
-                .filter { it.workerId in workerIds && it.status == BookingStatus.COMPLETED }
+                .filter {
+                    (it.workerId in workerIds || it.workerName.trim().lowercase() in workerNames) &&
+                        it.status == BookingStatus.COMPLETED
+                }
                 .sortedByDescending { it.createdAtMillis }
         }
 
@@ -231,8 +245,8 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
                 }
                 if (isOwnerDevice) {
                     repository.syncOwnerLiveData()
-                } else if (isSalonWorkerDevice || isTechnicianDevice) {
-                    repository.syncSalonLiveData()
+                } else if (session.isLoggedIn && session.phone.isNotBlank()) {
+                    repository.syncFromHostingerIfConfigured()
                 }
             }
         }
@@ -312,22 +326,45 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
 
     fun dispatchTechnician(booking: BookingEntity) {
         viewModelScope.launch {
-            repository.dispatchTechnician(booking)
-            statusMessage.value = "Dispatched! Alerts sent to ${booking.customerName} & ${booking.workerName}."
+            isBusy.value = true
+            val res = repository.dispatchTechnician(booking)
+            isBusy.value = false
+            res.onSuccess {
+                statusMessage.value = "Dispatched! Alerts sent to ${booking.customerName} & ${booking.workerName}."
+            }.onFailure { err ->
+                if (err.message?.contains("expire", ignoreCase = true) == true) {
+                    isAdminUnlocked.value = false
+                }
+                statusMessage.value = err.message ?: "Dispatch failed"
+            }
         }
     }
 
     fun updateBookingStatus(bookingId: Int, status: BookingStatus) {
         viewModelScope.launch {
-            repository.updateBookingStatus(bookingId, status)
-            statusMessage.value = "Booking #$bookingId updated to ${status.label}"
+            val res = repository.updateBookingStatus(bookingId, status)
+            res.onSuccess {
+                statusMessage.value = "Booking #$bookingId updated to ${status.label}"
+            }.onFailure { err ->
+                if (err.message?.contains("expire", ignoreCase = true) == true) {
+                    isAdminUnlocked.value = false
+                }
+                statusMessage.value = err.message ?: "Status update failed"
+            }
         }
     }
 
     fun saveWorker(worker: WorkerEntity) {
         viewModelScope.launch {
-            repository.saveWorker(worker)
-            statusMessage.value = if (worker.id == 0) "Worker ${worker.name} added" else "Worker ${worker.name} updated"
+            val res = repository.saveWorker(worker)
+            res.onSuccess {
+                statusMessage.value = if (worker.id == 0) "Worker ${worker.name} added" else "Worker ${worker.name} updated"
+            }.onFailure { err ->
+                if (err.message?.contains("expire", ignoreCase = true) == true) {
+                    isAdminUnlocked.value = false
+                }
+                statusMessage.value = err.message ?: "Failed to save worker on server"
+            }
         }
     }
 

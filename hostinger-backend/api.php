@@ -138,11 +138,16 @@ try {
                 $stmt = $pdo->prepare(
                     'SELECT b.* FROM bookings b
                      LEFT JOIN workers w ON w.id = b.worker_id
-                     WHERE RIGHT(REPLACE(REPLACE(b.customer_phone, " ", ""), "-", ""), 10) = ?
-                        OR RIGHT(REPLACE(REPLACE(COALESCE(w.phone, ""), " ", ""), "-", ""), 10) = ?
+                     WHERE RIGHT(REPLACE(REPLACE(TRIM(b.customer_phone), " ", ""), "-", ""), 10) = ?
+                        OR RIGHT(REPLACE(REPLACE(TRIM(COALESCE(w.phone, "")), " ", ""), "-", ""), 10) = ?
+                        OR EXISTS (
+                            SELECT 1 FROM workers w2
+                            WHERE LOWER(TRIM(w2.name)) = LOWER(TRIM(b.worker_name))
+                              AND RIGHT(REPLACE(REPLACE(TRIM(COALESCE(w2.phone, "")), " ", ""), "-", ""), 10) = ?
+                        )
                      ORDER BY b.created_at DESC LIMIT 100'
                 );
-                $stmt->execute([$phone10, $phone10]);
+                $stmt->execute([$phone10, $phone10, $phone10]);
                 $bookings = $stmt->fetchAll();
             }
 
@@ -338,6 +343,11 @@ try {
             $workerStmt = $pdo->prepare('SELECT name, phone FROM workers WHERE id = ? LIMIT 1');
             $workerStmt->execute([(int) $booking['worker_id']]);
             $workerRow = $workerStmt->fetch();
+            if (!$workerRow && !empty($booking['worker_name'])) {
+                $workerStmt = $pdo->prepare('SELECT name, phone FROM workers WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1');
+                $workerStmt->execute([trim((string) $booking['worker_name'])]);
+                $workerRow = $workerStmt->fetch();
+            }
             $workerPhone10 = $workerRow ? normalizePhone10((string) ($workerRow['phone'] ?? '')) : '';
 
             if ($workerPhone10 !== '') {
@@ -348,7 +358,7 @@ try {
                 );
                 $techAlertStmt->execute([$workerPhone10, $techTitle, $techMsg, $bookingId]);
 
-                $techTokStmt = $pdo->prepare('SELECT DISTINCT fcm_token FROM fcm_tokens WHERE RIGHT(REPLACE(REPLACE(phone, " ", ""), "-", ""), 10) = ?');
+                $techTokStmt = $pdo->prepare('SELECT DISTINCT fcm_token FROM fcm_tokens WHERE RIGHT(REPLACE(REPLACE(TRIM(phone), " ", ""), "-", ""), 10) = ?');
                 $techTokStmt->execute([$workerPhone10]);
                 $techTokens = $techTokStmt->fetchAll(PDO::FETCH_COLUMN);
                 sendFcmPushToTokens($techTokens, 'TECHNICIAN_JOB', $techTitle, $techMsg);
@@ -380,11 +390,19 @@ try {
             }
             $bStmt = $pdo->prepare(
                 'SELECT b.id FROM bookings b
-                 INNER JOIN workers w ON w.id = b.worker_id
-                 WHERE b.id = ? AND RIGHT(REPLACE(REPLACE(COALESCE(w.phone, ""), " ", ""), "-", ""), 10) = ?
+                 LEFT JOIN workers w ON w.id = b.worker_id
+                 WHERE b.id = ?
+                   AND (
+                       RIGHT(REPLACE(REPLACE(TRIM(COALESCE(w.phone, "")), " ", ""), "-", ""), 10) = ?
+                       OR EXISTS (
+                           SELECT 1 FROM workers w2
+                           WHERE LOWER(TRIM(w2.name)) = LOWER(TRIM(b.worker_name))
+                             AND RIGHT(REPLACE(REPLACE(TRIM(COALESCE(w2.phone, "")), " ", ""), "-", ""), 10) = ?
+                       )
+                   )
                  LIMIT 1'
             );
-            $bStmt->execute([$bookingId, $workerPhone10]);
+            $bStmt->execute([$bookingId, $workerPhone10, $workerPhone10]);
             if (!$bStmt->fetch()) {
                 sendJson(['ok' => false, 'error' => 'Booking not assigned to this technician'], 403);
             }
@@ -432,10 +450,20 @@ try {
             }
 
             if ($id > 0) {
-                $stmt = $pdo->prepare(
-                    'UPDATE workers SET name=?, category=?, specialty=?, village_area=?, phone=?, experience_years=?, visit_charge_inr=?, availability=?, bio=? WHERE id=?'
-                );
-                $stmt->execute([$name, $category, $specialty, $villageArea, $phone, $experienceYears, $visitChargeInr, $availability, $bio, $id]);
+                $existsStmt = $pdo->prepare('SELECT id FROM workers WHERE id = ? LIMIT 1');
+                $existsStmt->execute([$id]);
+                if ($existsStmt->fetch()) {
+                    $stmt = $pdo->prepare(
+                        'UPDATE workers SET name=?, category=?, specialty=?, village_area=?, phone=?, experience_years=?, visit_charge_inr=?, availability=?, bio=? WHERE id=?'
+                    );
+                    $stmt->execute([$name, $category, $specialty, $villageArea, $phone, $experienceYears, $visitChargeInr, $availability, $bio, $id]);
+                } else {
+                    $stmt = $pdo->prepare(
+                        'INSERT INTO workers (name, category, specialty, village_area, phone, experience_years, visit_charge_inr, availability, bio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                    );
+                    $stmt->execute([$name, $category, $specialty, $villageArea, $phone, $experienceYears, $visitChargeInr, $availability, $bio]);
+                    $id = (int) $pdo->lastInsertId();
+                }
             } else {
                 $stmt = $pdo->prepare(
                     'INSERT INTO workers (name, category, specialty, village_area, phone, experience_years, visit_charge_inr, availability, bio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'

@@ -289,7 +289,8 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
                             onCancelSalonBooking = { salonBookingId ->
                                 viewModel.updateSalonBookingStatus(salonBookingId, BookingStatus.CANCELLED)
                             },
-                            onRefreshSilently = viewModel::refreshBookingsSilently
+                            onRefreshSilently = viewModel::refreshBookingsSilently,
+                            onManualSync = viewModel::syncNow
                         )
 
                         AppTab.HELP -> HelpScreen(
