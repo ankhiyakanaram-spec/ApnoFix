@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -25,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
@@ -50,12 +55,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BookingStatus
 import com.example.data.local.SalonWorkerEntity
 import com.example.data.local.WorkerAvailability
+import com.example.export.ExcelReportExporter
 import com.example.ui.ApnoFixUiState
 import com.example.ui.components.AvailabilityBadge
 import com.example.ui.theme.ApnoCobalt
@@ -318,38 +325,107 @@ fun AdminReportsTab(uiState: ApnoFixUiState) {
         }.sortedByDescending { it.third }
     }
 
+    var lastSavedExcelUri by remember { mutableStateOf<Uri?>(null) }
+    val excelMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    val createExcelLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(excelMime)
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    ExcelReportExporter.writeReportXlsx(out, filtered)
+                } ?: error("Unable to open output stream")
+            }.onSuccess {
+                lastSavedExcelUri = uri
+                Toast.makeText(context, "Excel (.xlsx) report downloaded!", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "Excel download failed", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Assessment, contentDescription = null, tint = ApnoCobalt)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Owner Reports & Customer Data", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
-                OutlinedButton(
-                    onClick = {
-                        val reportText = buildString {
-                            appendLine("ApnoFix Owner Report (${typeFilter.label})")
-                            appendLine("Total Bookings: ${filtered.size} | Completed: $completedCount | Unique Customers: $uniqueCustomers | Total Amount: Rs.$totalRevenue")
-                            appendLine("--------------------------------")
-                            filtered.forEach { r ->
-                                appendLine("${r.typeLabel} | ${r.workerName} | Customer: ${r.customerName} (${r.customerPhone}, ${r.customerAddress}) | ${r.details} | ${r.slotOrDate} | Rs.${r.amountInr} | ${r.status.label}")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            createExcelLauncher.launch(ExcelReportExporter.suggestedFileName())
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("export_excel_report_button")
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Download Excel (.xlsx)")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val reportText = buildString {
+                                appendLine("ApnoFix Owner Report (${typeFilter.label})")
+                                appendLine("Total Bookings: ${filtered.size} | Completed: $completedCount | Unique Customers: $uniqueCustomers | Total Amount: Rs.$totalRevenue")
+                                appendLine("--------------------------------")
+                                filtered.forEach { r ->
+                                    appendLine("${r.typeLabel} | ${r.workerName} | Customer: ${r.customerName} (${r.customerPhone}, ${r.customerAddress}) | ${r.details} | ${r.slotOrDate} | Rs.${r.amountInr} | ${r.status.label}")
+                                }
+                            }
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "ApnoFix Business Report")
+                                putExtra(Intent.EXTRA_TEXT, reportText)
+                            }
+                            runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share Report")) }
+                        }
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Share")
+                    }
+                }
+                lastSavedExcelUri?.let { savedUri ->
+                    Surface(
+                        color = StatusAvailableBg,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Excel file saved!",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusAvailable,
+                                fontWeight = FontWeight.Bold
+                            )
+                            TextButton(
+                                onClick = {
+                                    val openIntent = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(savedUri, excelMime)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(openIntent, "Open Excel File"))
+                                    }
+                                }
+                            ) {
+                                Text("Open Excel")
                             }
                         }
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "ApnoFix Business Report")
-                            putExtra(Intent.EXTRA_TEXT, reportText)
-                        }
-                        runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share Report")) }
                     }
-                ) {
-                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Share")
                 }
             }
         }

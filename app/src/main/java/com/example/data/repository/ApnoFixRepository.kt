@@ -471,6 +471,10 @@ class ApnoFixRepository(
         syncFromHostingerIfConfigured()
     }
 
+    suspend fun syncTechnicianLiveData() {
+        syncFromHostingerIfConfigured()
+    }
+
     private fun RemoteBookingDto.toEntity(): BookingEntity = BookingEntity(
         id = id,
         customerName = customerName,
@@ -564,9 +568,8 @@ class ApnoFixRepository(
         return saved to banner
     }
 
-    suspend fun dispatchTechnician(booking: BookingEntity): InAppAlertBanner {
+    suspend fun dispatchTechnician(booking: BookingEntity) {
         dao.updateBookingStatus(booking.id, BookingStatus.DISPATCHED)
-        val worker = dao.getWorkerById(booking.workerId)
         val session = prefs.sessionFlow.first()
         if (session.adminBearerToken.isNotBlank()) {
             HostingerApiService.create(session.hostingerUrl)?.let { api ->
@@ -578,46 +581,27 @@ class ApnoFixRepository(
                 }
             }
         }
-
-        val techName = worker?.name ?: booking.workerName
-        val techPhone = worker?.phone?.takeIf { it.isNotBlank() } ?: "Registered Tech"
-        val isCurrentDeviceTech = SimPhoneDetector.isSamePhone(session.phone, worker?.phone)
-
-        return if (isCurrentDeviceTech) {
-            val techTitle = "New Job Dispatched - ApnoFix"
-            val techMsg = "Job #${booking.id}: Visit ${booking.customerName} (${booking.customerPhone}) at ${booking.customerAddress} - ${booking.problemNote}"
-            alertManager.triggerTechnicianJobAlert(techTitle, techMsg)
-            InAppAlertBanner(
-                isAdminAlert = false,
-                isTechnicianAlert = true,
-                title = techTitle,
-                message = techMsg
-            )
-        } else {
-            val alertTitle = "Dispatched: Customer & Technician Alerted"
-            val alertMessage = "Visit alert sent to ${booking.customerName} & job alert sent to $techName ($techPhone) for ${booking.customerAddress}."
-            alertManager.triggerCustomerVisitAlert(
-                "Technician Visit Alert - ApnoFix",
-                "Technician $techName is on the way to ${booking.customerAddress}!"
-            )
-            InAppAlertBanner(
-                isAdminAlert = false,
-                isTechnicianAlert = false,
-                title = alertTitle,
-                message = alertMessage
-            )
-        }
     }
 
     suspend fun updateBookingStatus(bookingId: Int, status: BookingStatus) {
         dao.updateBookingStatus(bookingId, status)
         val session = prefs.sessionFlow.first()
-        if (session.adminBearerToken.isNotBlank()) {
-            HostingerApiService.create(session.hostingerUrl)?.let { api ->
+        HostingerApiService.create(session.hostingerUrl)?.let { api ->
+            if (session.adminBearerToken.isNotBlank()) {
                 runCatching {
                     api.adminUpdateBookingStatus(
                         bearer = "Bearer ${session.adminBearerToken}",
                         body = mapOf("booking_id" to bookingId, "status" to status.name)
+                    )
+                }
+            } else if (status == BookingStatus.COMPLETED && session.phone.isNotBlank()) {
+                runCatching {
+                    api.technicianBookingStatus(
+                        body = mapOf(
+                            "booking_id" to bookingId,
+                            "status" to status.name,
+                            "worker_phone" to session.phone
+                        )
                     )
                 }
             }
@@ -656,12 +640,22 @@ class ApnoFixRepository(
     suspend fun toggleWorkerAvailability(workerId: Int, availability: WorkerAvailability) {
         dao.updateWorkerAvailability(workerId, availability)
         val session = prefs.sessionFlow.first()
-        if (session.adminBearerToken.isNotBlank()) {
-            HostingerApiService.create(session.hostingerUrl)?.let { api ->
+        HostingerApiService.create(session.hostingerUrl)?.let { api ->
+            if (session.adminBearerToken.isNotBlank()) {
                 runCatching {
                     api.adminToggleAvailability(
                         bearer = "Bearer ${session.adminBearerToken}",
                         body = mapOf("id" to workerId, "availability" to availability.name)
+                    )
+                }
+            } else if (session.phone.isNotBlank()) {
+                runCatching {
+                    api.technicianToggleAvailability(
+                        body = mapOf(
+                            "id" to workerId,
+                            "availability" to availability.name,
+                            "worker_phone" to session.phone
+                        )
                     )
                 }
             }
@@ -923,12 +917,7 @@ class ApnoFixRepository(
                 }
                 firstAlert.targetRole.equals("SALON_WORKER", ignoreCase = true) -> {
                     alertManager.triggerSalonWorkerAlert(firstAlert.title, firstAlert.message)
-                    InAppAlertBanner(
-                        isAdminAlert = false,
-                        isSalonAlert = true,
-                        title = firstAlert.title,
-                        message = firstAlert.message
-                    )
+                    null
                 }
                 firstAlert.targetRole.equals("SALON_REMINDER", ignoreCase = true) -> {
                     alertManager.triggerSalonCustomerReminderAlert(firstAlert.title, firstAlert.message)
@@ -1032,8 +1021,8 @@ class ApnoFixRepository(
             SimPhoneDetector.isSamePhone(session.phone, worker.phone)
 
         val banner = if (isWorkerDevice) {
-            val workerTitle = "New Salon Slot Booked - ApnoFix"
-            val workerMsg = "${saved.customerName} (${saved.customerPhone}) booked $slotLabel on $dateKey: $serviceNames (Rs.$totalPriceInr)"
+            val workerTitle = "Salon Slot SMS"
+            val workerMsg = "$slotLabel ($dateKey) • ${saved.customerName} (${saved.customerPhone}) • $serviceNames • Rs.$totalPriceInr"
             alertManager.triggerSalonWorkerAlert(workerTitle, workerMsg)
             InAppAlertBanner(isAdminAlert = false, isSalonAlert = true, title = workerTitle, message = workerMsg)
         } else {

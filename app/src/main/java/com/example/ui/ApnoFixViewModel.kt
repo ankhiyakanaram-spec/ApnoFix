@@ -67,14 +67,33 @@ data class ApnoFixUiState(
                 )
         }
 
+    val matchedTechnicianWorkers: List<WorkerEntity>
+        get() = if (session.phone.isBlank()) emptyList()
+        else workers.filter { it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(it.phone, session.phone) }
+
     val matchedTechnicianWorker: WorkerEntity?
-        get() = if (session.phone.isBlank()) null
-        else workers.firstOrNull { SimPhoneDetector.isSamePhone(it.phone, session.phone) }
+        get() = matchedTechnicianWorkers.firstOrNull()
+
+    val technicianDispatchedBookings: List<BookingEntity>
+        get() {
+            val workerIds = matchedTechnicianWorkers.map { it.id }.toSet()
+            if (workerIds.isEmpty()) return emptyList()
+            return allBookings
+                .filter { it.workerId in workerIds && it.status == BookingStatus.DISPATCHED }
+                .sortedByDescending { it.createdAtMillis }
+        }
+
+    val technicianCompletedBookings: List<BookingEntity>
+        get() {
+            val workerIds = matchedTechnicianWorkers.map { it.id }.toSet()
+            if (workerIds.isEmpty()) return emptyList()
+            return allBookings
+                .filter { it.workerId in workerIds && it.status == BookingStatus.COMPLETED }
+                .sortedByDescending { it.createdAtMillis }
+        }
 
     val technicianAssignedBookings: List<BookingEntity>
-        get() = matchedTechnicianWorker?.let { worker ->
-            allBookings.filter { it.workerId == worker.id }
-        }.orEmpty()
+        get() = technicianDispatchedBookings
 
     val isEligibleForNewCustomerOffer: Boolean
         get() = customerBookings.none { it.status != BookingStatus.CANCELLED }
@@ -203,13 +222,16 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
                     (session.phone.isNotBlank() && current.salonWorkers.any {
                         it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(it.phone, session.phone)
                     })
+                val isTechnicianDevice = session.phone.isNotBlank() && current.workers.any {
+                    it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(it.phone, session.phone)
+                }
                 val banner = repository.pollRemoteAlerts(isAdminMode = isOwnerDevice)
                 if (banner != null) {
                     activeAlertBanner.value = banner
                 }
                 if (isOwnerDevice) {
                     repository.syncOwnerLiveData()
-                } else if (isSalonWorkerDevice) {
+                } else if (isSalonWorkerDevice || isTechnicianDevice) {
                     repository.syncSalonLiveData()
                 }
             }
@@ -290,8 +312,7 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
 
     fun dispatchTechnician(booking: BookingEntity) {
         viewModelScope.launch {
-            val banner = repository.dispatchTechnician(booking)
-            activeAlertBanner.value = banner
+            repository.dispatchTechnician(booking)
             statusMessage.value = "Dispatched! Alerts sent to ${booking.customerName} & ${booking.workerName}."
         }
     }
@@ -373,6 +394,12 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
     fun refreshSalonSilently() {
         viewModelScope.launch {
             repository.syncSalonLiveData()
+        }
+    }
+
+    fun refreshBookingsSilently() {
+        viewModelScope.launch {
+            repository.syncTechnicianLiveData()
         }
     }
 
@@ -505,8 +532,8 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
             alertManager.triggerSalonCustomerReminderAlert(title, message)
             activeAlertBanner.value = InAppAlertBanner(isAdminAlert = false, isSalonAlert = true, title = title, message = message)
         } else {
-            val title = "New Salon Slot Booked - ApnoFix"
-            val message = "Test Salon Alert: Customer booked Cutting + Shaving at 10:40 AM (Only Worker Alert)."
+            val title = "Salon Slot SMS"
+            val message = "10:40 AM (Today) • Customer booked Cutting + Shaving • Rs.90"
             alertManager.triggerSalonWorkerAlert(title, message)
             activeAlertBanner.value = InAppAlertBanner(isAdminAlert = false, isSalonAlert = true, title = title, message = message)
         }

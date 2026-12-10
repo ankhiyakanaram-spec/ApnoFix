@@ -881,7 +881,7 @@ private fun SalonWorkerDeskView(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${worker.barberName} (${worker.workerCode})", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                            Text("${worker.shopName} • Alerts go ONLY to your phone", style = MaterialTheme.typography.bodySmall)
+                            Text("${worker.shopName} • Silent short SMS alerts only (no ring)", style = MaterialTheme.typography.bodySmall)
                         }
                         IconButton(onClick = onLogout) {
                             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Logout Worker")
@@ -898,9 +898,9 @@ private fun SalonWorkerDeskView(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { onTestSalonAlert(false) }) {
-                            Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Test Worker Ring")
+                            Text("Test Short SMS")
                         }
                         OutlinedButton(onClick = { onTestSalonAlert(true) }) {
                             Icon(Icons.Filled.AccessAlarm, contentDescription = null, modifier = Modifier.size(16.dp))

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
@@ -71,7 +72,8 @@ fun HomeScreen(
     onSubmitReview: (Int, Int, String) -> Unit,
     onSyncClick: () -> Unit,
     onOpenAdminTab: () -> Unit,
-    onOpenSalonTab: () -> Unit
+    onOpenSalonTab: () -> Unit,
+    onOpenBookingsTab: () -> Unit = {}
 ) {
     var detailWorker by remember { mutableStateOf<WorkerEntity?>(null) }
     var bookingWorker by remember { mutableStateOf<WorkerEntity?>(null) }
@@ -167,6 +169,50 @@ fun HomeScreen(
                     .padding(horizontal = 20.dp)
                     .testTag("home_search_input")
             )
+        }
+
+        // Quick Dispatch List Banner for Electrician, Plumber, CCTV & Architect workers
+        if (uiState.matchedTechnicianWorker != null && uiState.technicianDispatchedBookings.isNotEmpty()) {
+            item {
+                Card(
+                    onClick = onOpenBookingsTab,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.StatusAvailableBg),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .testTag("home_tech_dispatch_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Filled.DirectionsRun,
+                            contentDescription = "Dispatched Jobs",
+                            tint = StatusAvailable
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${uiState.technicianDispatchedBookings.size} New Dispatch Visit(s)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = StatusAvailable
+                            )
+                            Text(
+                                text = "Tap karein: Kiske ghar aur address par jaana hai",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Open Dispatch List",
+                            tint = StatusAvailable
+                        )
+                    }
+                }
+            }
         }
 
         // Real-Photo Dashboard Slider (House Wiring, Plumbing, CCTV, Architect)

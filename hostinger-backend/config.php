@@ -115,6 +115,16 @@ function sendFcmPushToTokens(array $tokens, string $alertType, string $title, st
     }
 
     $endpoint = 'https://fcm.googleapis.com/v1/projects/' . $sa['project_id'] . '/messages:send';
+    $androidConfig = $alertType === 'SALON_WORKER'
+        ? [
+            'priority' => 'NORMAL',
+            'notification' => [
+                'channel_id' => 'apnofix_salon_worker_sms_alerts',
+            ],
+        ]
+        : [
+            'priority' => 'HIGH',
+        ];
     foreach ($tokens as $token) {
         $payload = json_encode([
             'message' => [
@@ -128,9 +138,7 @@ function sendFcmPushToTokens(array $tokens, string $alertType, string $title, st
                     'title' => $title,
                     'body' => $body,
                 ],
-                'android' => [
-                    'priority' => 'HIGH',
-                ],
+                'android' => $androidConfig,
             ],
         ]);
         $ch = curl_init($endpoint);

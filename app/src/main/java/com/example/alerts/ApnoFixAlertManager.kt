@@ -34,7 +34,7 @@ class ApnoFixAlertManager(private val context: Context) {
         const val CHANNEL_ADMIN_BOOKING = "apnofix_admin_booking_alerts"
         const val CHANNEL_CUSTOMER_VISIT = "apnofix_customer_visit_alerts"
         const val CHANNEL_TECHNICIAN_JOB = "apnofix_technician_job_alerts"
-        const val CHANNEL_SALON_WORKER = "apnofix_salon_worker_alerts"
+        const val CHANNEL_SALON_WORKER = "apnofix_salon_worker_sms_alerts"
         const val CHANNEL_SALON_CUSTOMER_REMINDER = "apnofix_salon_reminder_alerts"
     }
 
@@ -92,13 +92,12 @@ class ApnoFixAlertManager(private val context: Context) {
 
             val salonWorkerChannel = NotificationChannel(
                 CHANNEL_SALON_WORKER,
-                "Hair Salon Worker Alerts",
-                NotificationManager.IMPORTANCE_HIGH
+                "Hair Salon Short SMS Alerts",
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Rings on the salon worker phone when a customer books a 20-min slot"
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 400, 150, 400)
-                setSound(alertSoundUri, audioAttrs)
+                description = "Quiet short SMS-style alert on the salon worker phone when a slot is booked"
+                enableVibration(false)
+                setSound(null, null)
             }
 
             val salonReminderChannel = NotificationChannel(
@@ -151,13 +150,12 @@ class ApnoFixAlertManager(private val context: Context) {
     }
 
     fun triggerSalonWorkerAlert(title: String, message: String) {
-        postSystemNotification(
+        postQuietSmsNotification(
             channelId = CHANNEL_SALON_WORKER,
             notificationId = (System.currentTimeMillis() % 100000).toInt() + 300000,
             title = title,
             message = message
         )
-        playAlertSoundAndVibrate()
     }
 
     fun triggerSalonCustomerReminderAlert(title: String, message: String) {
@@ -201,6 +199,46 @@ class ApnoFixAlertManager(private val context: Context) {
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        notificationManager.notify(notificationId, notification)
+    }
+
+    private fun postQuietSmsNotification(
+        channelId: String,
+        notificationId: Int,
+        title: String,
+        message: String
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.mipmap.ic_launcher_round)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setSilent(true)
+            .setSound(null)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()

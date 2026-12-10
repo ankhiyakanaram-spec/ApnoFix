@@ -251,7 +251,8 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
                             onSubmitReview = viewModel::submitReview,
                             onSyncClick = viewModel::syncNow,
                             onOpenAdminTab = { showOwnerDashboard = true },
-                            onOpenSalonTab = { currentTab = AppTab.SALON }
+                            onOpenSalonTab = { currentTab = AppTab.SALON },
+                            onOpenBookingsTab = { currentTab = AppTab.BOOKINGS }
                         )
 
                         AppTab.SALON -> SalonScreen(
@@ -287,7 +288,8 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
                             },
                             onCancelSalonBooking = { salonBookingId ->
                                 viewModel.updateSalonBookingStatus(salonBookingId, BookingStatus.CANCELLED)
-                            }
+                            },
+                            onRefreshSilently = viewModel::refreshBookingsSilently
                         )
 
                         AppTab.HELP -> HelpScreen(

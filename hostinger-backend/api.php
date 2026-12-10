@@ -135,8 +135,14 @@ try {
 
             $bookings = [];
             if ($phone10 !== '') {
-                $stmt = $pdo->prepare('SELECT * FROM bookings WHERE RIGHT(REPLACE(REPLACE(customer_phone, " ", ""), "-", ""), 10) = ? ORDER BY created_at DESC LIMIT 50');
-                $stmt->execute([$phone10]);
+                $stmt = $pdo->prepare(
+                    'SELECT b.* FROM bookings b
+                     LEFT JOIN workers w ON w.id = b.worker_id
+                     WHERE RIGHT(REPLACE(REPLACE(b.customer_phone, " ", ""), "-", ""), 10) = ?
+                        OR RIGHT(REPLACE(REPLACE(COALESCE(w.phone, ""), " ", ""), "-", ""), 10) = ?
+                     ORDER BY b.created_at DESC LIMIT 100'
+                );
+                $stmt->execute([$phone10, $phone10]);
                 $bookings = $stmt->fetchAll();
             }
 
@@ -364,6 +370,49 @@ try {
             sendJson(['ok' => true]);
             break;
 
+        case 'technician_booking_status':
+            $body = getJsonBody();
+            $bookingId = (int) ($body['booking_id'] ?? 0);
+            $workerPhone10 = normalizePhone10((string) ($body['worker_phone'] ?? ''));
+            $status = (string) ($body['status'] ?? '');
+            if ($bookingId <= 0 || $workerPhone10 === '' || $status !== 'COMPLETED') {
+                sendJson(['ok' => false, 'error' => 'Invalid technician update request'], 400);
+            }
+            $bStmt = $pdo->prepare(
+                'SELECT b.id FROM bookings b
+                 INNER JOIN workers w ON w.id = b.worker_id
+                 WHERE b.id = ? AND RIGHT(REPLACE(REPLACE(COALESCE(w.phone, ""), " ", ""), "-", ""), 10) = ?
+                 LIMIT 1'
+            );
+            $bStmt->execute([$bookingId, $workerPhone10]);
+            if (!$bStmt->fetch()) {
+                sendJson(['ok' => false, 'error' => 'Booking not assigned to this technician'], 403);
+            }
+            $upd = $pdo->prepare('UPDATE bookings SET status = "COMPLETED" WHERE id = ?');
+            $upd->execute([$bookingId]);
+            sendJson(['ok' => true]);
+            break;
+
+        case 'technician_toggle_availability':
+            $body = getJsonBody();
+            $workerId = (int) ($body['id'] ?? 0);
+            $workerPhone10 = normalizePhone10((string) ($body['worker_phone'] ?? ''));
+            $availability = (string) ($body['availability'] ?? 'AVAILABLE');
+            if ($workerId <= 0 || $workerPhone10 === '' || !in_array($availability, ['AVAILABLE', 'BUSY', 'OFFLINE'], true)) {
+                sendJson(['ok' => false, 'error' => 'Invalid availability request'], 400);
+            }
+            $wStmt = $pdo->prepare(
+                'SELECT id FROM workers WHERE id = ? AND RIGHT(REPLACE(REPLACE(COALESCE(phone, ""), " ", ""), "-", ""), 10) = ? LIMIT 1'
+            );
+            $wStmt->execute([$workerId, $workerPhone10]);
+            if (!$wStmt->fetch()) {
+                sendJson(['ok' => false, 'error' => 'Mobile number not registered for worker'], 403);
+            }
+            $upd = $pdo->prepare('UPDATE workers SET availability = ? WHERE id = ?');
+            $upd->execute([$availability, $workerId]);
+            sendJson(['ok' => true]);
+            break;
+
         case 'admin_save_worker':
             requireAdminAuth($pdo);
             $body = getJsonBody();
@@ -541,11 +590,11 @@ try {
             ]);
             $salonBookingId = (int) $pdo->lastInsertId();
 
-            // IMPORTANT: Send Salon booking alert + push + optional SMS ONLY to Salon Worker (NEVER to Owner!)
+            // IMPORTANT: Send Salon booking short SMS alert ONLY to Salon Worker (NEVER ring/alert Owner!)
             $workerPhone10 = normalizePhone10($salonWorkerPhone);
             if ($workerPhone10 !== '') {
-                $workerTitle = 'New Salon Slot Booked - ApnoFix';
-                $workerMsg = "$customerName ($customerPhone) booked $slotLabel on $dateKey: $serviceNames (Rs.$totalPriceInr)";
+                $workerTitle = 'Salon Slot SMS';
+                $workerMsg = "$slotLabel ($dateKey) • $customerName ($customerPhone) • $serviceNames • Rs.$totalPriceInr";
                 $aStmt = $pdo->prepare(
                     'INSERT INTO alerts (target_role, target_phone, title, message, booking_id) VALUES ("SALON_WORKER", ?, ?, ?, ?)'
                 );
@@ -556,7 +605,7 @@ try {
                 $workerTokens = $tokStmt->fetchAll(PDO::FETCH_COLUMN);
                 sendFcmPushToTokens($workerTokens, 'SALON_WORKER', $workerTitle, $workerMsg);
                 if (function_exists('sendOptionalSms')) {
-                    sendOptionalSms($workerPhone10, $workerMsg);
+                    sendOptionalSms($workerPhone10, "ApnoFix Salon: $workerMsg");
                 }
             }
 

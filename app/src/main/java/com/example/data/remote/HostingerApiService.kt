@@ -49,6 +49,16 @@ interface HostingerApiService {
         @Body body: Map<String, @JvmSuppressWildcards Any>
     ): BasicResponse
 
+    @POST("api.php?action=technician_booking_status")
+    suspend fun technicianBookingStatus(
+        @Body body: Map<String, @JvmSuppressWildcards Any>
+    ): BasicResponse
+
+    @POST("api.php?action=technician_toggle_availability")
+    suspend fun technicianToggleAvailability(
+        @Body body: Map<String, @JvmSuppressWildcards Any>
+    ): BasicResponse
+
     @POST("api.php?action=admin_save_worker")
     suspend fun adminSaveWorker(
         @Header("Authorization") bearer: String,
