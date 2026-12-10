@@ -634,6 +634,9 @@ class ApnoFixRepository(
                 if (err != null || res.getOrNull()?.ok != true) {
                     return Result.failure(IllegalStateException(res.getOrNull()?.error ?: err?.message ?: "Status update failed"))
                 }
+                dao.updateBookingStatus(bookingId, status)
+                syncAdminBookingsInternal(api, session.adminBearerToken)
+                return Result.success(Unit)
             } else if (status == BookingStatus.COMPLETED && session.phone.isNotBlank()) {
                 val res = runCatching {
                     api.technicianBookingStatus(
@@ -645,6 +648,16 @@ class ApnoFixRepository(
                     )
                 }
                 val err = res.exceptionOrNull()
+                if (err is HttpException && err.code() == 404) {
+                    return Result.failure(
+                        IllegalStateException("Hostinger par purani api.php file hai (HTTP 404) — kripya nayi api.php Hostinger par upload karein.")
+                    )
+                }
+                if (err is HttpException && err.code() == 403) {
+                    return Result.failure(
+                        IllegalStateException("Yeh booking is technician mobile number par assigned nahi hai (HTTP 403).")
+                    )
+                }
                 if (err != null || res.getOrNull()?.ok != true) {
                     return Result.failure(IllegalStateException(res.getOrNull()?.error ?: err?.message ?: "Could not mark completed on server"))
                 }

@@ -372,8 +372,13 @@ try {
             $body = getJsonBody();
             $bookingId = (int) ($body['booking_id'] ?? 0);
             $status = (string) ($body['status'] ?? '');
-            if (!in_array($status, ['PENDING', 'DISPATCHED', 'COMPLETED', 'CANCELLED'], true)) {
-                sendJson(['ok' => false, 'error' => 'Invalid status'], 400);
+            if ($bookingId <= 0 || !in_array($status, ['PENDING', 'DISPATCHED', 'COMPLETED', 'CANCELLED'], true)) {
+                sendJson(['ok' => false, 'error' => 'Invalid booking or status'], 400);
+            }
+            $chk = $pdo->prepare('SELECT id FROM bookings WHERE id = ? LIMIT 1');
+            $chk->execute([$bookingId]);
+            if (!$chk->fetch()) {
+                sendJson(['ok' => false, 'error' => 'Booking not found'], 404);
             }
             $upd = $pdo->prepare('UPDATE bookings SET status = ? WHERE id = ?');
             $upd->execute([$status, $bookingId]);
