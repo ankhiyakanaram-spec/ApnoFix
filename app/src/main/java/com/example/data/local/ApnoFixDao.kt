@@ -161,6 +161,9 @@ interface ApnoFixDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSalonBooking(booking: SalonBookingEntity): Long
 
+    @Query("SELECT * FROM salon_bookings WHERE id = :bookingId LIMIT 1")
+    suspend fun getSalonBookingById(bookingId: Int): SalonBookingEntity?
+
     @Query("DELETE FROM salon_bookings WHERE id = :bookingId")
     suspend fun deleteSalonBookingById(bookingId: Int)
 

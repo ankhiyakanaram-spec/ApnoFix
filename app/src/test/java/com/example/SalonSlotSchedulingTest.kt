@@ -159,4 +159,40 @@ class SalonSlotSchedulingTest {
 
         assertEquals(35, resolveSalonBookingDurationMinutes(legacyBooking))
     }
+
+    @Test
+    fun cancelledSlotTodayBecomesAvailableImmediatelyFromNowPlusOneMinute() {
+        val todayOption = dateOption.copy(isToday = true)
+        val cancelledBooking = SalonBookingEntity(
+            id = 4,
+            customerName = "Rakesh",
+            customerPhone = "9829444444",
+            salonWorkerId = worker.id,
+            salonWorkerName = worker.shopName,
+            salonWorkerPhone = worker.phone,
+            customerAddress = "Nokhra",
+            serviceNames = "Hair Cutting",
+            totalPriceInr = 60,
+            dateKey = todayOption.dateKey,
+            slotStartMinute = 10 * 60, // 10:00 AM (600)
+            slotLabel = "10:00 AM - 10:20 AM",
+            slotEpochMillis = todayOption.dayStartEpochMillis,
+            durationMinutes = 20,
+            status = BookingStatus.CANCELLED
+        )
+
+        // Current time is 10:10 AM (610): another customer should immediately get 10:11 AM, NOT 10:20 AM (10 min later)
+        val slots = generateSalonSlots(
+            worker = worker,
+            dateOption = todayOption,
+            bookings = listOf(cancelledBooking),
+            requiredDurationMinutes = 20,
+            nowMinuteOverride = 10 * 60 + 10
+        )
+
+        val firstAvailable = slots.first { it.isAvailable }
+        assertEquals(10 * 60 + 11, firstAvailable.startMinute)
+        assertEquals(10 * 60 + 31, firstAvailable.endMinute)
+        assertEquals("10:11 AM - 10:31 AM", firstAvailable.label)
+    }
 }

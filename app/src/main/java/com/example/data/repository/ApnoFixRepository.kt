@@ -391,6 +391,8 @@ class ApnoFixRepository(
 
             if (res.salonBookings.isNotEmpty()) {
                 res.salonBookings.forEach { sb ->
+                    val status = BookingStatus.entries.firstOrNull { it.name == sb.status }
+                        ?: BookingStatus.PENDING
                     dao.insertSalonBooking(
                         SalonBookingEntity(
                             id = sb.id,
@@ -407,10 +409,12 @@ class ApnoFixRepository(
                             slotLabel = sb.slotLabel,
                             slotEpochMillis = sb.slotEpochMillis,
                             durationMinutes = sb.durationMinutes.coerceIn(5, 240),
-                            status = BookingStatus.entries.firstOrNull { it.name == sb.status }
-                                ?: BookingStatus.PENDING
+                            status = status
                         )
                     )
+                    if (status == BookingStatus.CANCELLED || status == BookingStatus.COMPLETED) {
+                        SalonReminderScheduler.cancelReminder(appContext, sb.id)
+                    }
                 }
             }
 
@@ -441,6 +445,8 @@ class ApnoFixRepository(
             if (res.ok) {
                 prefs.setRemoteAdminClaimed(res.adminClaimed)
                 res.salonBookings.forEach { sb ->
+                    val status = BookingStatus.entries.firstOrNull { it.name == sb.status }
+                        ?: BookingStatus.PENDING
                     dao.insertSalonBooking(
                         SalonBookingEntity(
                             id = sb.id,
@@ -457,10 +463,12 @@ class ApnoFixRepository(
                             slotLabel = sb.slotLabel,
                             slotEpochMillis = sb.slotEpochMillis,
                             durationMinutes = sb.durationMinutes.coerceIn(5, 240),
-                            status = BookingStatus.entries.firstOrNull { it.name == sb.status }
-                                ?: BookingStatus.PENDING
+                            status = status
                         )
                     )
+                    if (status == BookingStatus.CANCELLED || status == BookingStatus.COMPLETED) {
+                        SalonReminderScheduler.cancelReminder(appContext, sb.id)
+                    }
                 }
             }
         }
@@ -1280,7 +1288,7 @@ class ApnoFixRepository(
         val session = prefs.sessionFlow.first()
         val verifiedPhone = session.activeSalonWorkerPhone.ifBlank { session.phone }
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
-            runCatching {
+            val remoteOk = runCatching {
                 api.salonWorkerBookingStatus(
                     mapOf(
                         "booking_id" to bookingId,
@@ -1290,6 +1298,9 @@ class ApnoFixRepository(
                         "worker_phone" to verifiedPhone
                     )
                 )
+            }.getOrNull()?.ok == true
+            if (remoteOk) {
+                syncFromHostingerIfConfigured()
             }
         }
     }

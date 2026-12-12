@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccessAlarm
 import androidx.compose.material.icons.filled.Add
@@ -34,8 +37,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SimCard
@@ -47,6 +51,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +85,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.BookingStatus
 import com.example.data.local.OfferEntity
@@ -155,7 +163,10 @@ fun SalonScreen(
     var workerDeskMode by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        onRefreshSilently()
+        while (true) {
+            onRefreshSilently()
+            delay(15_000L)
+        }
     }
 
     LaunchedEffect(isRegisteredSalonWorker) {
@@ -164,8 +175,12 @@ fun SalonScreen(
         }
     }
 
+    BackHandler(enabled = workerDeskMode) {
+        workerDeskMode = false
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top Header Mode Switcher (Worker Login shown ONLY to registered Salon Worker phone)
+        // Top Header with compact corner-only Worker Login icon (visible ONLY to registered Salon Worker phone)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -186,18 +201,21 @@ fun SalonScreen(
                 )
             }
             if (isRegisteredSalonWorker) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = !workerDeskMode,
-                        onClick = { workerDeskMode = false },
-                        label = { Text("Book Slot") }
-                    )
-                    FilterChip(
-                        selected = workerDeskMode,
-                        onClick = { workerDeskMode = true },
-                        label = {
-                            Text(if (uiState.loggedInSalonWorker != null) "Worker Desk" else "Worker Login")
-                        }
+                IconButton(
+                    onClick = { workerDeskMode = !workerDeskMode },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("salon_worker_corner_icon")
+                ) {
+                    Icon(
+                        imageVector = if (workerDeskMode) {
+                            Icons.AutoMirrored.Filled.ArrowBack
+                        } else {
+                            Icons.Filled.Lock
+                        },
+                        contentDescription = if (workerDeskMode) "Back to Salon Booking" else "Salon Worker Login",
+                        tint = if (workerDeskMode) ApnoCobalt else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -218,8 +236,7 @@ fun SalonScreen(
         } else {
             CustomerSalonBookingView(
                 uiState = uiState,
-                onBookSalonSlot = onBookSalonSlot,
-                onTestReminderAlert = { onTestSalonAlert(true) }
+                onBookSalonSlot = onBookSalonSlot
             )
         }
     }
@@ -236,8 +253,7 @@ private fun CustomerSalonBookingView(
         slotStartMinute: Int,
         slotLabel: String,
         slotEpochMillis: Long
-    ) -> Unit,
-    onTestReminderAlert: () -> Unit
+    ) -> Unit
 ) {
     val context = LocalContext.current
     val workers = uiState.salonWorkers
@@ -250,8 +266,9 @@ private fun CustomerSalonBookingView(
     }
 
     var selectedServiceIds by remember(selectedWorker?.id) {
-        mutableStateOf(setOfNotNull(workerServices.firstOrNull()?.id))
+        mutableStateOf(emptySet<Int>())
     }
+    var rateCardExpanded by remember { mutableStateOf(false) }
 
     val chosenServices = workerServices.filter { it.id in selectedServiceIds }
     val requiredDurationMinutes = if (chosenServices.isNotEmpty()) {
@@ -264,13 +281,26 @@ private fun CustomerSalonBookingView(
     var selectedDateIndex by remember { mutableIntStateOf(0) }
     val selectedDate = dateOptions[selectedDateIndex]
 
-    val slots = remember(selectedWorker, selectedDate, uiState.salonBookings, requiredDurationMinutes) {
+    var currentMinute by remember {
+        val cal = Calendar.getInstance()
+        mutableIntStateOf(cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE))
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(20_000L)
+            val cal = Calendar.getInstance()
+            currentMinute = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        }
+    }
+
+    val slots = remember(selectedWorker, selectedDate, uiState.salonBookings, requiredDurationMinutes, currentMinute) {
         if (selectedWorker == null) emptyList()
         else generateSalonSlots(
             worker = selectedWorker,
             dateOption = selectedDate,
             bookings = uiState.salonBookings,
-            requiredDurationMinutes = requiredDurationMinutes
+            requiredDurationMinutes = requiredDurationMinutes,
+            nowMinuteOverride = currentMinute
         )
     }
 
@@ -381,9 +411,6 @@ private fun CustomerSalonBookingView(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
-                    TextButton(onClick = onTestReminderAlert) {
-                        Text("Test Ring", fontWeight = FontWeight.Bold)
-                    }
                 }
             }
         }
@@ -442,7 +469,7 @@ private fun CustomerSalonBookingView(
         }
 
         if (selectedWorker != null) {
-            // Fixed Price Menu Items (Cutting, Shaving, Facial, etc.)
+            // Fixed Rate Card Dropdown Menu (No service auto-selected)
             item {
                 Text(
                     text = "Fixed Rate Card (Shaving, Cutting, Facial)",
@@ -450,50 +477,130 @@ private fun CustomerSalonBookingView(
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Card(shape = RoundedCornerShape(18.dp)) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            width = if (rateCardExpanded || chosenServices.isNotEmpty()) 1.5.dp else 1.dp,
+                            color = if (rateCardExpanded || chosenServices.isNotEmpty()) ApnoCobalt else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 56.dp)
+                            .clickable { rateCardExpanded = !rateCardExpanded }
+                            .testTag("rate_card_dropdown")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCut,
+                                contentDescription = "Rate Card",
+                                tint = ApnoCobalt,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (chosenServices.isEmpty()) {
+                                        "Select Services (None selected)"
+                                    } else {
+                                        chosenServices.joinToString(", ") { it.name }
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (chosenServices.isEmpty()) FontWeight.Medium else FontWeight.Bold,
+                                    color = if (chosenServices.isEmpty()) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (chosenServices.isEmpty()) {
+                                        "Tap to open Rate Card menu"
+                                    } else {
+                                        "${chosenServices.size} selected • $requiredDurationMinutes min • Rs.$rawTotalPrice"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (chosenServices.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else ApnoCobalt
+                                )
+                            }
+                            Icon(
+                                imageVector = if (rateCardExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                contentDescription = if (rateCardExpanded) "Close Rate Card" else "Open Rate Card",
+                                tint = ApnoCobalt
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = rateCardExpanded,
+                        onDismissRequest = { rateCardExpanded = false },
+                        modifier = Modifier.fillMaxWidth(0.88f)
+                    ) {
                         if (workerServices.isEmpty()) {
-                            Text("Abhi koi service active nahi hai.", style = MaterialTheme.typography.bodySmall)
+                            DropdownMenuItem(
+                                text = { Text("Abhi koi service active nahi hai.") },
+                                onClick = { rateCardExpanded = false }
+                            )
                         } else {
                             workerServices.forEach { item ->
                                 val checked = item.id in selectedServiceIds
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            selectedServiceIds = if (checked) {
-                                                selectedServiceIds - item.id
-                                            } else {
-                                                selectedServiceIds + item.id
-                                            }
-                                        }
-                                        .padding(vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = checked,
-                                        onCheckedChange = { isChecked ->
-                                            selectedServiceIds = if (isChecked) selectedServiceIds + item.id else selectedServiceIds - item.id
-                                        }
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(item.name, fontWeight = FontWeight.SemiBold)
-                                        Text("~${item.durationMinutes} min", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Rs.${item.priceInr}",
-                                            color = ApnoCobalt,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = null
                                         )
+                                    },
+                                    text = {
+                                        Column {
+                                            Text(item.name, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                text = "~${item.durationMinutes} min",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Rs.${item.priceInr}",
+                                                color = ApnoCobalt,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        selectedServiceIds = if (checked) {
+                                            selectedServiceIds - item.id
+                                        } else {
+                                            selectedServiceIds + item.id
+                                        }
                                     }
-                                }
+                                )
                             }
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (chosenServices.isEmpty()) "Close Menu" else "Done (${chosenServices.size} selected)",
+                                        fontWeight = FontWeight.Bold,
+                                        color = ApnoCobalt
+                                    )
+                                },
+                                onClick = { rateCardExpanded = false }
+                            )
                         }
                     }
                 }
@@ -522,7 +629,11 @@ private fun CustomerSalonBookingView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Time Slots (${requiredDurationMinutes} min total)",
+                        text = if (chosenServices.isEmpty()) {
+                            "Time Slots (Service select karein)"
+                        } else {
+                            "Time Slots (${requiredDurationMinutes} min total)"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -565,68 +676,87 @@ private fun CustomerSalonBookingView(
                             )
                         }
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        slots.forEach { slot ->
-                            val isSelected = selectedSlot?.startMinute == slot.startMinute
-                            val bg = when {
-                                slot.isBooked -> BookedRedBg
-                                slot.isBlocked || slot.isPast -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                                isSelected -> ApnoCobalt
-                                else -> MaterialTheme.colorScheme.surface
-                            }
-                            val fg = when {
-                                slot.isBooked -> BookedRedFg
-                                slot.isBlocked || slot.isPast -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                isSelected -> Color.White
-                                else -> MaterialTheme.colorScheme.onSurface
-                            }
-                            val borderColor = when {
-                                slot.isBooked -> BookedRedBorder
-                                slot.isBlocked || slot.isPast -> Color.Transparent
-                                isSelected -> ApnoCobalt
-                                else -> StatusAvailable.copy(alpha = 0.5f)
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = bg,
-                                border = BorderStroke(1.2.dp, borderColor),
-                                modifier = Modifier
-                                    .width(124.dp)
-                                    .clickable(enabled = slot.isAvailable) {
-                                        selectedSlotMinute = slot.startMinute
-                                    }
+                        slots.chunked(3).forEach { rowSlots ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = formatMinuteAmPm(slot.startMinute),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = fg
-                                    )
-                                    Text(
-                                        text = "to ${formatMinuteAmPm(slot.endMinute)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = fg.copy(alpha = 0.85f)
-                                    )
-                                    Text(
-                                        text = when {
-                                            slot.isBooked -> "Booked (${slot.durationMinutes}m)"
-                                            slot.isBlocked -> "Break"
-                                            slot.isPast -> "Passed"
-                                            isSelected -> "Selected (${slot.durationMinutes}m)"
-                                            else -> "Free (${slot.durationMinutes}m)"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = fg
-                                    )
+                                rowSlots.forEach { slot ->
+                                    val isSelected = selectedSlot?.startMinute == slot.startMinute
+                                    val bg = when {
+                                        slot.isBooked -> BookedRedBg
+                                        slot.isBlocked || slot.isPast -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                        isSelected -> ApnoCobalt
+                                        else -> MaterialTheme.colorScheme.surface
+                                    }
+                                    val fg = when {
+                                        slot.isBooked -> BookedRedFg
+                                        slot.isBlocked || slot.isPast -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                        isSelected -> Color.White
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
+                                    val borderColor = when {
+                                        slot.isBooked -> BookedRedBorder
+                                        slot.isBlocked || slot.isPast -> Color.Transparent
+                                        isSelected -> ApnoCobalt
+                                        else -> StatusAvailable.copy(alpha = 0.5f)
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = bg,
+                                        border = BorderStroke(1.dp, borderColor),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .clickable(enabled = slot.isAvailable) {
+                                                selectedSlotMinute = slot.startMinute
+                                            }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = formatMinuteAmPm(slot.startMinute),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = fg,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "to ${formatMinuteAmPm(slot.endMinute)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 10.sp,
+                                                color = fg.copy(alpha = 0.85f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = when {
+                                                    slot.isBooked -> "Booked (${slot.durationMinutes}m)"
+                                                    slot.isBlocked -> "Break"
+                                                    slot.isPast -> "Passed"
+                                                    isSelected -> "Selected"
+                                                    else -> "Free (${slot.durationMinutes}m)"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = fg,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                                repeat(3 - rowSlots.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
@@ -657,10 +787,10 @@ private fun CustomerSalonBookingView(
                             Text("Rs.$totalPrice", fontWeight = FontWeight.ExtraBold, color = ApnoCobalt)
                         }
                         Text(
-                            text = if (selectedSlot != null) {
-                                "Your Turn: ${selectedDate.label}, ${selectedSlot.label} (${selectedSlot.durationMinutes} min)"
-                            } else {
-                                "Please tap any Green/Free slot above"
+                            text = when {
+                                chosenServices.isEmpty() -> "Upar Fixed Rate Card dropdown se service chunein"
+                                selectedSlot != null -> "Your Turn: ${selectedDate.label}, ${selectedSlot.label} (${selectedSlot.durationMinutes} min)"
+                                else -> "Please tap any Green/Free slot above"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
@@ -711,24 +841,6 @@ private fun CustomerSalonBookingView(
             }
         }
 
-        // Customer's Recent Salon Slot Bookings
-        if (uiState.customerSalonBookings.isNotEmpty()) {
-            item {
-                Text("My Salon Slots", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            }
-            items(uiState.customerSalonBookings.take(5), key = { "my_salon_${it.id}" }) { b ->
-                Card(shape = RoundedCornerShape(16.dp)) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${b.dateKey} • ${b.slotLabel}", fontWeight = FontWeight.Bold, color = ApnoCobalt)
-                            Text(b.status.label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        }
-                        Text("${b.salonWorkerName} • ${b.serviceNames} (${b.durationMinutes} min)", style = MaterialTheme.typography.bodySmall)
-                        Text("Total: Rs.${b.totalPriceInr} • 5-min reminder ring enabled", style = MaterialTheme.typography.labelSmall, color = StatusAvailable)
-                    }
-                }
-            }
-        }
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 }
@@ -930,17 +1042,10 @@ private fun SalonWorkerDeskView(
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onTestSalonAlert(false) }) {
-                            Icon(Icons.Filled.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Test Short SMS")
-                        }
-                        OutlinedButton(onClick = { onTestSalonAlert(true) }) {
-                            Icon(Icons.Filled.AccessAlarm, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Test 5m Cust Ring")
-                        }
+                    OutlinedButton(onClick = { onTestSalonAlert(false) }) {
+                        Icon(Icons.Filled.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Test Short SMS")
                     }
                 }
             }
@@ -997,7 +1102,12 @@ private fun SalonWorkerDeskView(
                     HorizontalDivider()
                     Text("Today Break / Block Slot Tap ($todayKey)", style = MaterialTheme.typography.labelMedium)
                     val blockedSet = worker.blockedSlotKeys.split(",").filter { it.isNotBlank() }.toSet()
-                    val previewSlots = generateSalonSlots(worker, buildNext3DaysOptions().first(), myBookings)
+                    val previewSlots = generateSalonSlots(
+                        worker = worker,
+                        dateOption = buildNext3DaysOptions().first(),
+                        bookings = myBookings,
+                        nowMinuteOverride = worker.openStartMinute - 1
+                    )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         previewSlots.forEach { slot ->
                             val key = "$todayKey|${slot.startMinute}"
@@ -1400,8 +1510,32 @@ fun generateSalonSlots(
             continue
         }
 
-        // 4. Otherwise [cur, slotEnd) is completely free for the selected service duration!
-        val past = dateOption.isToday && cur <= nowMinute
+        // 4. Otherwise [cur, slotEnd) is free of bookings/breaks — check if it overlaps Today's current time
+        if (dateOption.isToday && cur <= nowMinute) {
+            val nextFreeMinute = nowMinute + 1
+            // If we are partway through this window (e.g. a slot was cancelled or nowMinute > cur),
+            // start the next free slot immediately from nowMinute + 1 instead of making customers wait for the next grid boundary.
+            if (slotEnd > nextFreeMinute && nextFreeMinute < worker.closeEndMinute) {
+                cur = nextFreeMinute
+                continue
+            }
+            list.add(
+                SalonTimeSlotUi(
+                    startMinute = cur,
+                    endMinute = slotEnd,
+                    label = "${formatMinuteAmPm(cur)} - ${formatMinuteAmPm(slotEnd)}",
+                    epochMillis = epochForMinute(cur),
+                    isBooked = false,
+                    isBlocked = false,
+                    isPast = true,
+                    durationMinutes = serviceDuration
+                )
+            )
+            cur += serviceDuration
+            continue
+        }
+
+        // 5. Completely upcoming & available for the selected service duration!
         list.add(
             SalonTimeSlotUi(
                 startMinute = cur,
@@ -1410,7 +1544,7 @@ fun generateSalonSlots(
                 epochMillis = epochForMinute(cur),
                 isBooked = false,
                 isBlocked = false,
-                isPast = past,
+                isPast = false,
                 durationMinutes = serviceDuration
             )
         )
