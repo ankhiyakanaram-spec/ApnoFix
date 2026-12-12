@@ -7,8 +7,10 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.security.MessageDigest
+import java.util.UUID
 
 private val Context.dataStore by preferencesDataStore(name = "apnofix_session")
 
@@ -24,7 +26,8 @@ data class UserSession(
     val adminBearerToken: String = "",
     val fcmToken: String = "",
     val activeSalonWorkerId: Int = -1,
-    val activeSalonWorkerPhone: String = ""
+    val activeSalonWorkerPhone: String = "",
+    val deviceId: String = ""
 ) {
     val isAdminPinClaimed: Boolean get() = adminPinHash.isNotBlank() || remoteAdminClaimed
 }
@@ -48,6 +51,7 @@ class SessionPreferences(private val context: Context) {
         val FCM_TOKEN = stringPreferencesKey("fcm_token")
         val ACTIVE_SALON_WORKER_ID = intPreferencesKey("active_salon_worker_id")
         val ACTIVE_SALON_WORKER_PHONE = stringPreferencesKey("active_salon_worker_phone")
+        val DEVICE_ID = stringPreferencesKey("device_id")
     }
 
     val sessionFlow: Flow<UserSession> = context.dataStore.data.map { prefs ->
@@ -63,8 +67,19 @@ class SessionPreferences(private val context: Context) {
             adminBearerToken = prefs[Keys.ADMIN_BEARER_TOKEN] ?: "",
             fcmToken = prefs[Keys.FCM_TOKEN] ?: "",
             activeSalonWorkerId = prefs[Keys.ACTIVE_SALON_WORKER_ID] ?: -1,
-            activeSalonWorkerPhone = prefs[Keys.ACTIVE_SALON_WORKER_PHONE] ?: ""
+            activeSalonWorkerPhone = prefs[Keys.ACTIVE_SALON_WORKER_PHONE] ?: "",
+            deviceId = prefs[Keys.DEVICE_ID] ?: ""
         )
+    }
+
+    suspend fun getOrCreateDeviceId(): String {
+        val existing = context.dataStore.data.first()[Keys.DEVICE_ID]?.trim().orEmpty()
+        if (existing.isNotEmpty()) return existing
+        val created = "dev_" + UUID.randomUUID().toString().replace("-", "")
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DEVICE_ID] = created
+        }
+        return created
     }
 
     suspend fun saveCustomerLogin(

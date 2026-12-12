@@ -20,7 +20,11 @@ interface HostingerApiService {
     suspend fun health(): BasicResponse
 
     @GET("api.php?action=bootstrap")
-    suspend fun bootstrap(@Query("phone") phone: String): BootstrapResponse
+    suspend fun bootstrap(
+        @Query("phone") phone: String,
+        @Query("visitor_id") visitorId: String = "",
+        @Query("is_visit") isVisit: Int = 0
+    ): BootstrapResponse
 
     @POST("api.php?action=login_customer")
     suspend fun loginCustomer(@Body body: Map<String, @JvmSuppressWildcards Any>): BasicResponse
@@ -35,7 +39,16 @@ interface HostingerApiService {
     suspend fun adminClaimOrLogin(@Body body: Map<String, @JvmSuppressWildcards Any>): AdminAuthResponse
 
     @GET("api.php?action=admin_bookings")
-    suspend fun adminBookings(@Header("Authorization") bearer: String): AdminBookingsResponse
+    suspend fun adminBookings(
+        @Header("Authorization") bearer: String,
+        @Query("visitor_id") visitorId: String = ""
+    ): AdminBookingsResponse
+
+    @GET("api.php?action=admin_visitor_stats")
+    suspend fun adminVisitorStats(
+        @Header("Authorization") bearer: String,
+        @Query("visitor_id") visitorId: String = ""
+    ): AdminVisitorStatsResponse
 
     @POST("api.php?action=admin_dispatch_booking")
     suspend fun adminDispatchBooking(
@@ -117,7 +130,8 @@ interface HostingerApiService {
     suspend fun pollAlerts(
         @Query("role") role: String,
         @Query("phone") phone: String,
-        @Header("Authorization") bearer: String? = null
+        @Header("Authorization") bearer: String? = null,
+        @Query("visitor_id") visitorId: String = ""
     ): PollAlertsResponse
 
     companion object {

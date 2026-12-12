@@ -123,11 +123,95 @@ function ensureSalonSchema(PDO $pdo): void {
     }
 }
 
+function ensureAnalyticsSchema(PDO $pdo): void {
+    static $checked = false;
+    if ($checked) {
+        return;
+    }
+    $checked = true;
+    try {
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS app_visitors (
+                visitor_key VARCHAR(64) PRIMARY KEY,
+                phone VARCHAR(20) NOT NULL DEFAULT '',
+                visit_count INT NOT NULL DEFAULT 1,
+                first_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ");
+    } catch (Throwable $ignored) {
+    }
+}
+
+function recordVisitorActivity(PDO $pdo, string $visitorId, string $phone, bool $isVisit): void {
+    try {
+        $cleanId = preg_replace('/[^a-zA-Z0-9_-]/', '', trim($visitorId)) ?? '';
+        $phone10 = normalizePhone10($phone);
+        $key = $cleanId !== '' ? substr($cleanId, 0, 64) : ($phone10 !== '' ? 'ph_' . $phone10 : '');
+        if ($key === '') {
+            return;
+        }
+        if ($isVisit) {
+            $stmt = $pdo->prepare(
+                'INSERT INTO app_visitors (visitor_key, phone, visit_count, first_seen_at, last_seen_at)
+                 VALUES (?, ?, 1, NOW(), NOW())
+                 ON DUPLICATE KEY UPDATE
+                     phone = IF(? != "", ?, phone),
+                     visit_count = visit_count + 1,
+                     last_seen_at = NOW()'
+            );
+            $stmt->execute([$key, $phone10, $phone10, $phone10]);
+        } else {
+            $stmt = $pdo->prepare(
+                'INSERT INTO app_visitors (visitor_key, phone, visit_count, first_seen_at, last_seen_at)
+                 VALUES (?, ?, 1, NOW(), NOW())
+                 ON DUPLICATE KEY UPDATE
+                     phone = IF(? != "", ?, phone),
+                     last_seen_at = NOW()'
+            );
+            $stmt->execute([$key, $phone10, $phone10, $phone10]);
+        }
+    } catch (Throwable $ignored) {
+    }
+}
+
+function getAdminVisitorStats(PDO $pdo): array {
+    try {
+        $activeUsers = (int) $pdo->query(
+            'SELECT COUNT(*) FROM app_visitors WHERE last_seen_at >= DATE_SUB(NOW(), INTERVAL 5 MINUTE)'
+        )->fetchColumn();
+        $totalVisitors = (int) $pdo->query('SELECT COUNT(*) FROM app_visitors')->fetchColumn();
+        $totalVisits = (int) $pdo->query('SELECT COALESCE(SUM(visit_count), 0) FROM app_visitors')->fetchColumn();
+        $todayVisitors = (int) $pdo->query(
+            'SELECT COUNT(*) FROM app_visitors WHERE DATE(last_seen_at) = CURDATE()'
+        )->fetchColumn();
+        $registeredCustomers = (int) $pdo->query(
+            'SELECT COUNT(DISTINCT RIGHT(REPLACE(REPLACE(TRIM(phone), " ", ""), "-", ""), 10)) FROM customers WHERE TRIM(phone) != ""'
+        )->fetchColumn();
+        return [
+            'active_users' => $activeUsers,
+            'total_visitors' => max($totalVisitors, $registeredCustomers),
+            'total_visits' => max($totalVisits, $totalVisitors),
+            'today_visitors' => $todayVisitors,
+            'registered_customers' => $registeredCustomers,
+        ];
+    } catch (Throwable $ignored) {
+        return [
+            'active_users' => 0,
+            'total_visitors' => 0,
+            'total_visits' => 0,
+            'today_visitors' => 0,
+            'registered_customers' => 0,
+        ];
+    }
+}
+
 $action = $_GET['action'] ?? '';
 
 try {
     $pdo = getDb();
     ensureSalonSchema($pdo);
+    ensureAnalyticsSchema($pdo);
 
     switch ($action) {
         case 'health':
@@ -137,6 +221,9 @@ try {
         case 'bootstrap':
             $phone = trim($_GET['phone'] ?? '');
             $phone10 = normalizePhone10($phone);
+            $visitorId = trim((string) ($_GET['visitor_id'] ?? ''));
+            $isVisit = !empty($_GET['is_visit']) && ((string) $_GET['is_visit']) === '1';
+            recordVisitorActivity($pdo, $visitorId, $phone, $isVisit);
             $workers = $pdo->query('SELECT * FROM workers ORDER BY FIELD(availability, "AVAILABLE", "BUSY", "OFFLINE"), rating DESC, id ASC')->fetchAll();
             $reviews = $pdo->query('SELECT * FROM reviews ORDER BY created_at DESC LIMIT 100')->fetchAll();
             $offer = $pdo->query('SELECT * FROM offers WHERE id = 1 LIMIT 1')->fetch();
@@ -198,6 +285,8 @@ try {
                  ON DUPLICATE KEY UPDATE name = VALUES(name), address = VALUES(address), sim_verified = VALUES(sim_verified)'
             );
             $stmt->execute([$phone, $name, $address, $simVerified]);
+            $visitorId = trim((string) ($body['visitor_id'] ?? ''));
+            recordVisitorActivity($pdo, $visitorId, $phone, false);
             sendJson(['ok' => true, 'phone' => $phone, 'name' => $name, 'address' => $address]);
             break;
 
@@ -314,8 +403,22 @@ try {
 
         case 'admin_bookings':
             requireAdminAuth($pdo);
+            $visitorId = trim((string) ($_GET['visitor_id'] ?? ''));
+            if ($visitorId !== '') {
+                recordVisitorActivity($pdo, $visitorId, OWNER_REQUIRED_SIM_LAST10, false);
+            }
             $rows = $pdo->query('SELECT * FROM bookings ORDER BY created_at DESC LIMIT 100')->fetchAll();
-            sendJson(['ok' => true, 'bookings' => $rows]);
+            $stats = getAdminVisitorStats($pdo);
+            sendJson(['ok' => true, 'bookings' => $rows, 'stats' => $stats]);
+            break;
+
+        case 'admin_visitor_stats':
+            requireAdminAuth($pdo);
+            $visitorId = trim((string) ($_GET['visitor_id'] ?? ''));
+            if ($visitorId !== '') {
+                recordVisitorActivity($pdo, $visitorId, OWNER_REQUIRED_SIM_LAST10, false);
+            }
+            sendJson(['ok' => true, 'stats' => getAdminVisitorStats($pdo)]);
             break;
 
         case 'admin_dispatch_booking':
@@ -858,6 +961,8 @@ try {
         case 'poll_alerts':
             $role = strtoupper(trim((string) ($_GET['role'] ?? 'CUSTOMER')));
             $phone10 = normalizePhone10((string) ($_GET['phone'] ?? ''));
+            $visitorId = trim((string) ($_GET['visitor_id'] ?? ''));
+            recordVisitorActivity($pdo, $visitorId, $phone10, false);
 
             if ($role === 'ADMIN') {
                 requireAdminAuth($pdo);

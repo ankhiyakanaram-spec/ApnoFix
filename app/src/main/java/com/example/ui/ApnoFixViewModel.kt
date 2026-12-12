@@ -19,6 +19,7 @@ import com.example.data.local.SessionPreferences
 import com.example.data.local.UserSession
 import com.example.data.local.WorkerAvailability
 import com.example.data.local.WorkerEntity
+import com.example.data.repository.AdminVisitorStats
 import com.example.data.repository.ApnoFixRepository
 import com.example.sim.SimPhoneDetector
 import kotlinx.coroutines.delay
@@ -46,7 +47,8 @@ data class ApnoFixUiState(
     val isAdminUnlocked: Boolean = false,
     val activeAlertBanner: InAppAlertBanner? = null,
     val statusMessage: String? = null,
-    val isBusy: Boolean = false
+    val isBusy: Boolean = false,
+    val visitorStats: AdminVisitorStats = AdminVisitorStats()
 ) {
     val customerBookings: List<BookingEntity>
         get() = if (session.phone.isBlank()) emptyList()
@@ -185,8 +187,9 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         coreDataState,
         salonState,
         filterState,
-        transientState
-    ) { core, salon, filter, transient ->
+        transientState,
+        repository.visitorStatsFlow
+    ) { core, salon, filter, transient, stats ->
         ApnoFixUiState(
             session = core.session,
             workers = core.workers,
@@ -203,7 +206,8 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
             isAdminUnlocked = filter.isAdminUnlocked,
             activeAlertBanner = transient.banner,
             statusMessage = transient.message,
-            isBusy = transient.isBusy
+            isBusy = transient.isBusy,
+            visitorStats = stats
         )
     }.stateIn(
         scope = viewModelScope,
@@ -214,7 +218,7 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
     init {
         viewModelScope.launch {
             repository.ensureInitialDataSeeded()
-            repository.syncFromHostingerIfConfigured()
+            repository.syncFromHostingerIfConfigured(recordVisit = true)
         }
         ApnoFixMessagingService.fetchCurrentTokenIfConfigured(application) { token ->
             viewModelScope.launch {
@@ -313,9 +317,23 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
             res.onSuccess {
                 isAdminUnlocked.value = true
                 statusMessage.value = "Owner Dashboard unlocked (SIM 6367163229 verified)"
+                repository.syncOwnerLiveData()
                 onSuccess()
             }.onFailure { err ->
                 statusMessage.value = err.message ?: "Owner verification failed"
+            }
+        }
+    }
+
+    fun refreshOwnerVisitorStats(showFeedback: Boolean = false) {
+        viewModelScope.launch {
+            val res = repository.refreshAdminVisitorStats()
+            if (showFeedback) {
+                res.onSuccess { stats ->
+                    statusMessage.value = "Live stats: ${stats.activeUsers} active • ${stats.totalVisitors} visitors"
+                }.onFailure { err ->
+                    statusMessage.value = err.message ?: "Stats update failed"
+                }
             }
         }
     }

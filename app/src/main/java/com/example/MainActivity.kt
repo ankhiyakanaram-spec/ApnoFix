@@ -145,6 +145,11 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
     }
 
     if (showOwnerDashboard) {
+        LaunchedEffect(uiState.isAdminUnlocked) {
+            if (uiState.isAdminUnlocked) {
+                viewModel.refreshOwnerVisitorStats(showFeedback = false)
+            }
+        }
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -163,6 +168,7 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
                         viewModel.claimOrUnlockAdmin(pin, verifiedOwnerPhone)
                     },
                     onLockAdmin = viewModel::lockAdmin,
+                    onRefreshStats = { viewModel.refreshOwnerVisitorStats(showFeedback = true) },
                     onDispatchBooking = viewModel::dispatchTechnician,
                     onUpdateBookingStatus = viewModel::updateBookingStatus,
                     onSaveWorker = viewModel::saveWorker,

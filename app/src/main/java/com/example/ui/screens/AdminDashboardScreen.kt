@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -23,14 +26,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -78,6 +85,7 @@ import com.example.data.local.SalonWorkerEntity
 import com.example.data.local.ServiceCategory
 import com.example.data.local.WorkerAvailability
 import com.example.data.local.WorkerEntity
+import com.example.data.repository.AdminVisitorStats
 import com.example.sim.SimPhoneDetector
 import com.example.ui.ApnoFixUiState
 import com.example.ui.components.AvailabilityBadge
@@ -93,6 +101,7 @@ fun AdminDashboardScreen(
     onBackFromOwner: () -> Unit,
     onUnlockOrClaimPin: (pin: String, verifiedOwnerPhone: String) -> Unit,
     onLockAdmin: () -> Unit,
+    onRefreshStats: () -> Unit,
     onDispatchBooking: (BookingEntity) -> Unit,
     onUpdateBookingStatus: (Int, BookingStatus) -> Unit,
     onSaveWorker: (WorkerEntity) -> Unit,
@@ -203,6 +212,11 @@ fun AdminDashboardScreen(
                 }
             }
 
+            AdminVisitorCounterBar(
+                stats = uiState.visitorStats,
+                onRefresh = onRefreshStats
+            )
+
             ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 16.dp) {
                 tabs.forEachIndexed { index, title ->
                     Tab(
@@ -276,6 +290,177 @@ fun AdminDashboardScreen(
                 editingSalonWorker = null
             }
         )
+    }
+}
+
+@Composable
+private fun AdminVisitorCounterBar(
+    stats: AdminVisitorStats,
+    onRefresh: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .testTag("admin_visitor_counter_card")
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(
+                                color = if (stats.isLiveFromServer) StatusAvailable else ApnoAmber,
+                                shape = CircleShape
+                            )
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (stats.isLiveFromServer) "Live App Traffic (5m active)" else "App Traffic Counter",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.testTag("admin_refresh_stats_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Refresh Visitor Stats",
+                        tint = ApnoCobalt
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VisitorStatTile(
+                        icon = Icons.Filled.Sensors,
+                        label = "Active Users",
+                        value = if (stats.isLiveFromServer) "${stats.activeUsers}" else "--",
+                        subtext = "Online (5 min)",
+                        accentColor = StatusAvailable,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_active_users_count")
+                    )
+                    VisitorStatTile(
+                        icon = Icons.Filled.Group,
+                        label = "Total Users",
+                        value = if (stats.isLiveFromServer) "${stats.registeredCustomers}" else "--",
+                        subtext = "All registered",
+                        accentColor = ApnoCobalt,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_total_users_count")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VisitorStatTile(
+                        icon = Icons.Filled.Visibility,
+                        label = "Visitors",
+                        value = if (stats.isLiveFromServer) "${stats.totalVisitors}" else "--",
+                        subtext = if (stats.isLiveFromServer) "Today: ${stats.todayVisitors}" else "Sync server",
+                        accentColor = ApnoCobaltDark,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_visitors_count")
+                    )
+                    VisitorStatTile(
+                        icon = Icons.Filled.BarChart,
+                        label = "Total Visits",
+                        value = if (stats.isLiveFromServer) "${stats.totalVisits}" else "--",
+                        subtext = if (stats.isLiveFromServer) "App opens" else "Tap refresh",
+                        accentColor = ApnoAmber,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_total_visits_count")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VisitorStatTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String,
+    subtext: String,
+    accentColor: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = accentColor.copy(alpha = 0.14f),
+                modifier = Modifier.size(34.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = accentColor,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = value,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = accentColor,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = subtext,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
     }
 }
 

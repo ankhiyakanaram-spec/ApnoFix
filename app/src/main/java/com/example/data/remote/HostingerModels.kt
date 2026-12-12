@@ -131,9 +131,24 @@ data class BootstrapResponse(
     val error: String? = null
 )
 
+data class VisitorStatsDto(
+    @Json(name = "active_users") val activeUsers: Int = 0,
+    @Json(name = "total_visitors") val totalVisitors: Int = 0,
+    @Json(name = "total_visits") val totalVisits: Int = 0,
+    @Json(name = "today_visitors") val todayVisitors: Int = 0,
+    @Json(name = "registered_customers") val registeredCustomers: Int = 0
+)
+
 data class AdminBookingsResponse(
     val ok: Boolean = false,
     val bookings: List<RemoteBookingDto> = emptyList(),
+    val stats: VisitorStatsDto? = null,
+    val error: String? = null
+)
+
+data class AdminVisitorStatsResponse(
+    val ok: Boolean = false,
+    val stats: VisitorStatsDto? = null,
     val error: String? = null
 )
 

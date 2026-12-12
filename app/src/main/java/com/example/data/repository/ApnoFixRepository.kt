@@ -19,11 +19,24 @@ import com.example.data.local.WorkerAvailability
 import com.example.data.local.WorkerEntity
 import com.example.data.remote.HostingerApiService
 import com.example.data.remote.RemoteBookingDto
+import com.example.data.remote.VisitorStatsDto
 import com.example.sim.SimPhoneDetector
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import retrofit2.HttpException
 import kotlin.math.roundToInt
+
+data class AdminVisitorStats(
+    val activeUsers: Int = 0,
+    val totalVisitors: Int = 0,
+    val totalVisits: Int = 0,
+    val todayVisitors: Int = 0,
+    val registeredCustomers: Int = 0,
+    val isLiveFromServer: Boolean = false
+)
 
 class ApnoFixRepository(
     private val appContext: Context,
@@ -32,6 +45,8 @@ class ApnoFixRepository(
     private val alertManager: ApnoFixAlertManager
 ) {
     val sessionFlow: Flow<UserSession> = prefs.sessionFlow
+    private val _visitorStats = MutableStateFlow(AdminVisitorStats())
+    val visitorStatsFlow: StateFlow<AdminVisitorStats> = _visitorStats.asStateFlow()
     val workersFlow: Flow<List<WorkerEntity>> = dao.observeAllWorkers()
     val reviewsFlow: Flow<List<ReviewEntity>> = dao.observeAllReviews()
     val offerFlow: Flow<OfferEntity?> = dao.observeOffer()
@@ -239,6 +254,7 @@ class ApnoFixRepository(
             isTechnician -> "TECHNICIAN"
             else -> "CUSTOMER"
         }
+        val deviceId = prefs.getOrCreateDeviceId()
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
             runCatching {
                 api.loginCustomer(
@@ -246,7 +262,8 @@ class ApnoFixRepository(
                         "phone" to phone,
                         "name" to name,
                         "address" to address,
-                        "sim_verified" to if (simVerified) 1 else 0
+                        "sim_verified" to if (simVerified) 1 else 0,
+                        "visitor_id" to deviceId
                     )
                 )
                 if (session.fcmToken.isNotBlank()) {
@@ -266,13 +283,18 @@ class ApnoFixRepository(
         prefs.logoutCustomer()
     }
 
-    suspend fun syncFromHostingerIfConfigured(): Result<String> {
+    suspend fun syncFromHostingerIfConfigured(recordVisit: Boolean = false): Result<String> {
         val session = prefs.sessionFlow.first()
         val api = HostingerApiService.create(session.hostingerUrl)
             ?: return Result.failure(IllegalStateException("Hostinger API URL not configured"))
+        val deviceId = prefs.getOrCreateDeviceId()
 
         return runCatching {
-            val res = api.bootstrap(session.phone)
+            val res = api.bootstrap(
+                phone = session.phone,
+                visitorId = deviceId,
+                isVisit = if (recordVisit) 1 else 0
+            )
             if (!res.ok) throw IllegalStateException(res.error ?: "Sync failed")
 
             if (res.workers.isNotEmpty()) {
@@ -426,22 +448,69 @@ class ApnoFixRepository(
         }
     }
 
+    private fun VisitorStatsDto.toDomain(): AdminVisitorStats = AdminVisitorStats(
+        activeUsers = activeUsers.coerceAtLeast(0),
+        totalVisitors = totalVisitors.coerceAtLeast(0),
+        totalVisits = totalVisits.coerceAtLeast(0),
+        todayVisitors = todayVisitors.coerceAtLeast(0),
+        registeredCustomers = registeredCustomers.coerceAtLeast(0),
+        isLiveFromServer = true
+    )
+
     private suspend fun syncAdminBookingsInternal(api: HostingerApiService, bearerToken: String) {
         if (bearerToken.isBlank()) return
+        val deviceId = prefs.getOrCreateDeviceId()
         runCatching {
-            val adminRes = api.adminBookings("Bearer $bearerToken")
-            if (adminRes.ok && adminRes.bookings.isNotEmpty()) {
-                dao.insertBookings(adminRes.bookings.map { it.toEntity() })
+            val adminRes = api.adminBookings("Bearer $bearerToken", visitorId = deviceId)
+            if (adminRes.ok) {
+                if (adminRes.bookings.isNotEmpty()) {
+                    dao.insertBookings(adminRes.bookings.map { it.toEntity() })
+                }
+                adminRes.stats?.let { _visitorStats.value = it.toDomain() }
             }
         }
+    }
+
+    suspend fun refreshAdminVisitorStats(): Result<AdminVisitorStats> {
+        val session = prefs.sessionFlow.first()
+        if (!SimPhoneDetector.isOwnerSim(session.phone)) {
+            return Result.failure(IllegalStateException("Owner SIM required"))
+        }
+        val api = HostingerApiService.create(session.hostingerUrl)
+            ?: return Result.failure(IllegalStateException("Hostinger API URL not configured"))
+        if (session.adminBearerToken.isBlank()) {
+            return Result.failure(IllegalStateException("Owner session expire ho gaya hai — dubara PIN dalein."))
+        }
+        val deviceId = prefs.getOrCreateDeviceId()
+        val statsRes = runCatching {
+            api.adminVisitorStats("Bearer ${session.adminBearerToken}", visitorId = deviceId)
+        }
+        val err = statsRes.exceptionOrNull()
+        if (err is HttpException && err.code() == 401) {
+            prefs.saveAdminToken("")
+            return Result.failure(IllegalStateException("Owner session expire ho gaya hai — dubara PIN dalein."))
+        }
+        if (err is HttpException && err.code() == 404) {
+            syncAdminBookingsInternal(api, session.adminBearerToken)
+            return Result.failure(IllegalStateException("Live counter ke liye Hostinger par updated api.php upload karein."))
+        }
+        val body = statsRes.getOrNull()
+        val dto = body?.stats
+        if (body?.ok == true && dto != null) {
+            val domain = dto.toDomain()
+            _visitorStats.value = domain
+            return Result.success(domain)
+        }
+        return Result.failure(IllegalStateException(body?.error ?: err?.message ?: "Stats load nahi ho sake"))
     }
 
     suspend fun syncOwnerLiveData() {
         val session = prefs.sessionFlow.first()
         if (!SimPhoneDetector.isOwnerSim(session.phone)) return
         val api = HostingerApiService.create(session.hostingerUrl) ?: return
+        val deviceId = prefs.getOrCreateDeviceId()
         runCatching {
-            val res = api.bootstrap(session.phone)
+            val res = api.bootstrap(session.phone, visitorId = deviceId, isVisit = 0)
             if (res.ok) {
                 prefs.setRemoteAdminClaimed(res.adminClaimed)
                 res.salonBookings.forEach { sb ->
@@ -962,7 +1031,18 @@ class ApnoFixRepository(
         val session = prefs.sessionFlow.first()
         val api = HostingerApiService.create(session.hostingerUrl) ?: return null
         if (isAdminMode && session.adminBearerToken.isBlank()) return null
-        if (!isAdminMode && session.phone.isBlank()) return null
+        val deviceId = prefs.getOrCreateDeviceId()
+        if (!isAdminMode && session.phone.isBlank()) {
+            runCatching {
+                api.pollAlerts(
+                    role = "CUSTOMER",
+                    phone = "",
+                    bearer = null,
+                    visitorId = deviceId
+                )
+            }
+            return null
+        }
 
         val isTechnician = !isAdminMode && dao.observeAllWorkers().first().any {
             SimPhoneDetector.isSamePhone(it.phone, session.phone)
@@ -980,7 +1060,8 @@ class ApnoFixRepository(
                     else -> "CUSTOMER"
                 },
                 phone = session.phone,
-                bearer = if (isAdminMode) "Bearer ${session.adminBearerToken}" else null
+                bearer = if (isAdminMode) "Bearer ${session.adminBearerToken}" else null,
+                visitorId = deviceId
             )
             val firstAlert = res.alerts.firstOrNull() ?: return null
             when {

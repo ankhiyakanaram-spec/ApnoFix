@@ -146,6 +146,14 @@ CREATE TABLE IF NOT EXISTS fcm_tokens (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS app_visitors (
+    visitor_key VARCHAR(64) PRIMARY KEY,
+    phone VARCHAR(20) NOT NULL DEFAULT '',
+    visit_count INT NOT NULL DEFAULT 1,
+    first_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 INSERT INTO offers (id, title, subtitle, promo_code, discount_percent, max_discount_inr, is_active)
 VALUES
     (1, 'New Customer Welcome Offer', 'Get 20% OFF (up to Rs.100) on your first Electric or Plumbing visit!', 'APNOFIRST20', 20, 100, 1),
