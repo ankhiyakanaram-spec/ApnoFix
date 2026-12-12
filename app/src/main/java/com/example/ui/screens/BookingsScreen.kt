@@ -475,7 +475,7 @@ private fun SalonBookingCustomerSummaryCard(
                 }
             }
             Text(booking.salonWorkerName, fontWeight = FontWeight.SemiBold)
-            Text("Services: ${booking.serviceNames}", style = MaterialTheme.typography.bodySmall)
+            Text("Services: ${booking.serviceNames} (${booking.durationMinutes} min)", style = MaterialTheme.typography.bodySmall)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

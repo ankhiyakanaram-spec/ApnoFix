@@ -122,6 +122,7 @@ data class SalonBookingEntity(
     val slotStartMinute: Int,
     val slotLabel: String,
     val slotEpochMillis: Long,
+    val durationMinutes: Int = 20,
     val status: BookingStatus = BookingStatus.PENDING,
     val createdAtMillis: Long = System.currentTimeMillis()
 )

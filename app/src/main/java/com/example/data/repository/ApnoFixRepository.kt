@@ -209,11 +209,11 @@ class ApnoFixRepository(
             dao.insertSalonServices(
                 listOf(
                     SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Hair Cutting", priceInr = 60, durationMinutes = 20),
-                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Shaving / Beard Trim", priceInr = 40, durationMinutes = 20),
-                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Cutting + Shaving Combo", priceInr = 90, durationMinutes = 20),
-                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Facial / Glow Cleanup", priceInr = 180, durationMinutes = 20),
-                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Head Oil Massage", priceInr = 50, durationMinutes = 20),
-                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Hair Color / Dye", priceInr = 120, durationMinutes = 20)
+                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Shaving / Beard Trim", priceInr = 40, durationMinutes = 15),
+                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Cutting + Shaving Combo", priceInr = 90, durationMinutes = 35),
+                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Facial / Glow Cleanup", priceInr = 180, durationMinutes = 45),
+                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Head Oil Massage", priceInr = 50, durationMinutes = 15),
+                    SalonServiceItemEntity(salonWorkerId = defaultSalonId, name = "Hair Color / Dye", priceInr = 120, durationMinutes = 40)
                 )
             )
         }
@@ -406,6 +406,7 @@ class ApnoFixRepository(
                             slotStartMinute = sb.slotStartMinute,
                             slotLabel = sb.slotLabel,
                             slotEpochMillis = sb.slotEpochMillis,
+                            durationMinutes = sb.durationMinutes.coerceIn(5, 240),
                             status = BookingStatus.entries.firstOrNull { it.name == sb.status }
                                 ?: BookingStatus.PENDING
                         )
@@ -455,6 +456,7 @@ class ApnoFixRepository(
                             slotStartMinute = sb.slotStartMinute,
                             slotLabel = sb.slotLabel,
                             slotEpochMillis = sb.slotEpochMillis,
+                            durationMinutes = sb.durationMinutes.coerceIn(5, 240),
                             status = BookingStatus.entries.firstOrNull { it.name == sb.status }
                                 ?: BookingStatus.PENDING
                         )
@@ -1048,9 +1050,18 @@ class ApnoFixRepository(
         if (selectedServices.isEmpty()) {
             return Result.failure(IllegalArgumentException("Kam se kam 1 service (Cutting/Shaving/Facial) chunein."))
         }
-        val activeCount = dao.countActiveBookingsForSlot(worker.id, dateKey, slotStartMinute)
-        if (activeCount > 0) {
-            return Result.failure(IllegalStateException("Yeh time slot pehle se booked (Red) hai. Kripya doosra free slot chunein."))
+        val totalDurationMinutes = selectedServices.sumOf { it.durationMinutes.coerceAtLeast(5) }.coerceIn(5, 240)
+        val newEndMinute = slotStartMinute + totalDurationMinutes
+        val sameDayBookings = dao.getActiveSalonBookingsForDate(worker.id, dateKey)
+        val conflict = sameDayBookings.firstOrNull { existing ->
+            val existingDur = existing.durationMinutes.coerceIn(5, 240)
+            val existingEnd = existing.slotStartMinute + existingDur
+            existing.slotStartMinute < newEndMinute && existingEnd > slotStartMinute
+        }
+        if (conflict != null) {
+            return Result.failure(
+                IllegalStateException("Yeh time (${slotLabel}) pehle se booked slot (${conflict.slotLabel}) se takra raha hai. Kripya agla free slot chunein.")
+            )
         }
 
         val session = prefs.sessionFlow.first()
@@ -1080,6 +1091,7 @@ class ApnoFixRepository(
             slotStartMinute = slotStartMinute,
             slotLabel = slotLabel,
             slotEpochMillis = slotEpochMillis,
+            durationMinutes = totalDurationMinutes,
             status = BookingStatus.PENDING
         )
         val newId = dao.insertSalonBooking(draft).toInt()
@@ -1087,7 +1099,7 @@ class ApnoFixRepository(
 
         // Alert ONLY goes to Salon Worker (NEVER to Owner!)
         HostingerApiService.create(session.hostingerUrl)?.let { api ->
-            val remoteRes = runCatching {
+            val remoteResult = runCatching {
                 api.createSalonBooking(
                     mapOf(
                         "salon_worker_id" to worker.id,
@@ -1101,15 +1113,31 @@ class ApnoFixRepository(
                         "date_key" to dateKey,
                         "slot_start_minute" to slotStartMinute,
                         "slot_label" to slotLabel,
-                        "slot_epoch_millis" to slotEpochMillis
+                        "slot_epoch_millis" to slotEpochMillis,
+                        "duration_minutes" to totalDurationMinutes
                     )
                 )
-            }.getOrNull()
+            }
+            val remoteErr = remoteResult.exceptionOrNull()
+            if (remoteErr is HttpException && remoteErr.code() == 409) {
+                dao.deleteSalonBookingById(newId)
+                syncFromHostingerIfConfigured()
+                return Result.failure(
+                    IllegalStateException("Yeh slot abhi book ho chuka hai ya dusri booking se takra raha hai. Kripya agla free slot chunein.")
+                )
+            }
+            val remoteRes = remoteResult.getOrNull()
             val remoteId = remoteRes?.bookingId
             if (remoteRes?.ok == true && remoteId != null && remoteId > 0 && remoteId != newId) {
                 dao.deleteSalonBookingById(newId)
                 saved = draft.copy(id = remoteId)
                 dao.insertSalonBooking(saved)
+            } else if (remoteRes != null && !remoteRes.ok) {
+                dao.deleteSalonBookingById(newId)
+                syncFromHostingerIfConfigured()
+                return Result.failure(
+                    IllegalStateException(remoteRes.error ?: "Unable to book salon slot")
+                )
             }
         }
 
@@ -1121,7 +1149,7 @@ class ApnoFixRepository(
 
         val banner = if (isWorkerDevice) {
             val workerTitle = "Salon Slot SMS"
-            val workerMsg = "$slotLabel ($dateKey) • ${saved.customerName} (${saved.customerPhone}) • $serviceNames • Rs.$totalPriceInr"
+            val workerMsg = "$slotLabel (${totalDurationMinutes}m, $dateKey) • ${saved.customerName} (${saved.customerPhone}) • $serviceNames • Rs.$totalPriceInr"
             alertManager.triggerSalonWorkerAlert(workerTitle, workerMsg)
             InAppAlertBanner(isAdminAlert = false, isSalonAlert = true, title = workerTitle, message = workerMsg)
         } else {
@@ -1129,7 +1157,7 @@ class ApnoFixRepository(
                 isAdminAlert = false,
                 isSalonAlert = true,
                 title = "Salon Slot Confirmed: $slotLabel",
-                message = "Worker ${worker.barberName} notified! Aapke slot se 5 min pehle phone par ring alert aayega."
+                message = "Worker ${worker.barberName} notified (${totalDurationMinutes} min)! Aapke slot se 5 min pehle phone par ring alert aayega."
             )
         }
 
@@ -1299,8 +1327,8 @@ class ApnoFixRepository(
             dao.insertSalonServices(
                 listOf(
                     SalonServiceItemEntity(salonWorkerId = savedId, name = "Hair Cutting", priceInr = 60, durationMinutes = 20),
-                    SalonServiceItemEntity(salonWorkerId = savedId, name = "Shaving / Beard Trim", priceInr = 40, durationMinutes = 20),
-                    SalonServiceItemEntity(salonWorkerId = savedId, name = "Facial / Cleanup", priceInr = 180, durationMinutes = 20)
+                    SalonServiceItemEntity(salonWorkerId = savedId, name = "Shaving / Beard Trim", priceInr = 40, durationMinutes = 15),
+                    SalonServiceItemEntity(salonWorkerId = savedId, name = "Facial / Cleanup", priceInr = 180, durationMinutes = 45)
                 )
             )
         }

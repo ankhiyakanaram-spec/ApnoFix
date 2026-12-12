@@ -79,6 +79,7 @@ function ensureSalonSchema(PDO $pdo): void {
                     slot_start_minute INT NOT NULL,
                     slot_label VARCHAR(40) NOT NULL,
                     slot_epoch_millis BIGINT NOT NULL DEFAULT 0,
+                    duration_minutes INT NOT NULL DEFAULT 20,
                     status ENUM('PENDING', 'DISPATCHED', 'COMPLETED', 'CANCELLED') NOT NULL DEFAULT 'PENDING',
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -93,16 +94,24 @@ function ensureSalonSchema(PDO $pdo): void {
                 $pdo->exec("
                     INSERT INTO salon_services (salon_worker_id, name, price_inr, duration_minutes, is_active) VALUES
                     (1, 'Hair Cutting', 60, 20, 1),
-                    (1, 'Shaving / Beard Trim', 40, 20, 1),
-                    (1, 'Cutting + Shaving Combo', 90, 20, 1),
-                    (1, 'Facial / Glow Cleanup', 200, 20, 1),
-                    (1, 'Head Oil Massage', 50, 20, 1),
-                    (1, 'Hair Color / Dye', 150, 20, 1)
+                    (1, 'Shaving / Beard Trim', 40, 15, 1),
+                    (1, 'Cutting + Shaving Combo', 90, 35, 1),
+                    (1, 'Facial / Glow Cleanup', 200, 45, 1),
+                    (1, 'Head Oil Massage', 50, 15, 1),
+                    (1, 'Hair Color / Dye', 150, 40, 1)
                 ");
             }
             try {
                 $pdo->exec("ALTER TABLE alerts MODIFY COLUMN target_role ENUM('ADMIN', 'CUSTOMER', 'TECHNICIAN', 'SALON_WORKER', 'SALON_REMINDER') NOT NULL");
                 $pdo->exec("ALTER TABLE fcm_tokens MODIFY COLUMN role ENUM('ADMIN', 'CUSTOMER', 'TECHNICIAN', 'SALON_WORKER', 'SALON_REMINDER') NOT NULL");
+            } catch (Throwable $ignored) {
+            }
+        } else {
+            try {
+                $hasDurCol = $pdo->query("SHOW COLUMNS FROM salon_bookings LIKE 'duration_minutes'")->fetchColumn();
+                if (!$hasDurCol) {
+                    $pdo->exec("ALTER TABLE salon_bookings ADD COLUMN duration_minutes INT NOT NULL DEFAULT 20 AFTER slot_epoch_millis");
+                }
             } catch (Throwable $ignored) {
             }
         }
@@ -577,18 +586,31 @@ try {
             $slotStartMinute = (int) ($body['slot_start_minute'] ?? 0);
             $slotLabel = trim((string) ($body['slot_label'] ?? ''));
             $slotEpochMillis = (int) ($body['slot_epoch_millis'] ?? 0);
+            $durationMinutes = max(5, min(240, (int) ($body['duration_minutes'] ?? 20)));
 
             if ($salonWorkerId <= 0 || $customerName === '' || strlen($customerPhone) < 10 || $dateKey === '' || $slotLabel === '') {
                 sendJson(['ok' => false, 'error' => 'Missing salon slot booking fields'], 400);
             }
 
-            // Ensure slot is not already booked
+            // Ensure slot interval [slotStartMinute, slotStartMinute + durationMinutes) does not overlap any existing booking
+            $newStart = $slotStartMinute;
+            $newEnd = $slotStartMinute + $durationMinutes;
             $checkStmt = $pdo->prepare(
-                'SELECT COUNT(*) FROM salon_bookings WHERE salon_worker_id = ? AND date_key = ? AND slot_start_minute = ? AND status != "CANCELLED"'
+                'SELECT slot_start_minute, COALESCE(duration_minutes, 20) AS duration_minutes, slot_label
+                 FROM salon_bookings
+                 WHERE salon_worker_id = ? AND date_key = ? AND status != "CANCELLED"'
             );
-            $checkStmt->execute([$salonWorkerId, $dateKey, $slotStartMinute]);
-            if ((int) $checkStmt->fetchColumn() > 0) {
-                sendJson(['ok' => false, 'error' => 'Slot already booked'], 409);
+            $checkStmt->execute([$salonWorkerId, $dateKey]);
+            foreach ($checkStmt->fetchAll() as $existingRow) {
+                $exStart = (int) $existingRow['slot_start_minute'];
+                $exDur = max(5, (int) ($existingRow['duration_minutes'] ?? 20));
+                $exEnd = $exStart + $exDur;
+                if ($exStart < $newEnd && $exEnd > $newStart) {
+                    sendJson([
+                        'ok' => false,
+                        'error' => "Slot overlaps existing booking ({$existingRow['slot_label']})"
+                    ], 409);
+                }
             }
 
             $swStmt = $pdo->prepare('SELECT * FROM salon_workers WHERE id = ? LIMIT 1');
@@ -604,8 +626,8 @@ try {
             }
 
             $insStmt = $pdo->prepare(
-                'INSERT INTO salon_bookings (salon_worker_id, salon_worker_name, salon_worker_phone, customer_name, customer_phone, customer_address, service_names, total_price_inr, date_key, slot_start_minute, slot_label, slot_epoch_millis, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "PENDING")'
+                'INSERT INTO salon_bookings (salon_worker_id, salon_worker_name, salon_worker_phone, customer_name, customer_phone, customer_address, service_names, total_price_inr, date_key, slot_start_minute, slot_label, slot_epoch_millis, duration_minutes, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "PENDING")'
             );
             $insStmt->execute([
                 $salonWorkerId,
@@ -620,6 +642,7 @@ try {
                 $slotStartMinute,
                 $slotLabel,
                 $slotEpochMillis,
+                $durationMinutes,
             ]);
             $salonBookingId = (int) $pdo->lastInsertId();
 
@@ -627,7 +650,7 @@ try {
             $workerPhone10 = normalizePhone10($salonWorkerPhone);
             if ($workerPhone10 !== '') {
                 $workerTitle = 'Salon Slot SMS';
-                $workerMsg = "$slotLabel ($dateKey) • $customerName ($customerPhone) • $serviceNames • Rs.$totalPriceInr";
+                $workerMsg = "$slotLabel (${durationMinutes}m, $dateKey) • $customerName ($customerPhone) • $serviceNames • Rs.$totalPriceInr";
                 $aStmt = $pdo->prepare(
                     'INSERT INTO alerts (target_role, target_phone, title, message, booking_id) VALUES ("SALON_WORKER", ?, ?, ?, ?)'
                 );

@@ -120,7 +120,8 @@ data class SalonTimeSlotUi(
     val epochMillis: Long,
     val isBooked: Boolean,
     val isBlocked: Boolean,
-    val isPast: Boolean
+    val isPast: Boolean,
+    val durationMinutes: Int = (endMinute - startMinute).coerceAtLeast(5)
 ) {
     val isAvailable: Boolean get() = !isBooked && !isBlocked && !isPast
 }
@@ -179,7 +180,7 @@ fun SalonScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (workerDeskMode && isRegisteredSalonWorker) "Salon Worker Desk & Controls" else "20-Min Fixed Slots • No Waiting",
+                    text = if (workerDeskMode && isRegisteredSalonWorker) "Salon Worker Desk & Controls" else "Service-Wise Live Slots • No Overlap",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -252,22 +253,32 @@ private fun CustomerSalonBookingView(
         mutableStateOf(setOfNotNull(workerServices.firstOrNull()?.id))
     }
 
+    val chosenServices = workerServices.filter { it.id in selectedServiceIds }
+    val requiredDurationMinutes = if (chosenServices.isNotEmpty()) {
+        chosenServices.sumOf { it.durationMinutes.coerceAtLeast(5) }.coerceIn(5, 240)
+    } else {
+        (selectedWorker?.slotDurationMinutes ?: 20).coerceIn(10, 60)
+    }
+
     val dateOptions = remember { buildNext3DaysOptions() }
     var selectedDateIndex by remember { mutableIntStateOf(0) }
     val selectedDate = dateOptions[selectedDateIndex]
 
-    val slots = remember(selectedWorker, selectedDate, uiState.salonBookings) {
+    val slots = remember(selectedWorker, selectedDate, uiState.salonBookings, requiredDurationMinutes) {
         if (selectedWorker == null) emptyList()
-        else generateSalonSlots(selectedWorker, selectedDate, uiState.salonBookings)
+        else generateSalonSlots(
+            worker = selectedWorker,
+            dateOption = selectedDate,
+            bookings = uiState.salonBookings,
+            requiredDurationMinutes = requiredDurationMinutes
+        )
     }
 
     val nextFreeSlot = slots.firstOrNull { it.isAvailable }
-    var selectedSlotMinute by remember(selectedWorker?.id, selectedDate.dateKey, slots) {
+    var selectedSlotMinute by remember(selectedWorker?.id, selectedDate.dateKey, requiredDurationMinutes, slots) {
         mutableStateOf(nextFreeSlot?.startMinute)
     }
     val selectedSlot = slots.firstOrNull { it.startMinute == selectedSlotMinute && it.isAvailable }
-
-    val chosenServices = workerServices.filter { it.id in selectedServiceIds }
     val rawTotalPrice = chosenServices.sumOf { it.priceInr }
     val activeSalonOffer = uiState.salonOffer
     val salonDiscountInr = if (uiState.isEligibleForSalonOffer && activeSalonOffer != null && activeSalonOffer.isActive && rawTotalPrice > 0) {
@@ -313,7 +324,7 @@ private fun CustomerSalonBookingView(
                             .padding(12.dp)
                     ) {
                         Text(
-                            text = "20-MIN FIXED TURN",
+                            text = "SERVICE-WISE LIVE SLOTS",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFF1E1B00),
@@ -503,7 +514,7 @@ private fun CustomerSalonBookingView(
                 }
             }
 
-            // 20-Minute Slot Picker (Red = Already Booked)
+            // Dynamic Service-Duration Slot Picker (Red = Already Booked)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -511,7 +522,7 @@ private fun CustomerSalonBookingView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${selectedWorker.slotDurationMinutes}-Min Time Slots",
+                        text = "Time Slots (${requiredDurationMinutes} min total)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -537,6 +548,23 @@ private fun CustomerSalonBookingView(
                         )
                     }
                 } else {
+                    if (slots.none { it.isAvailable }) {
+                        Surface(
+                            color = StatusBusyBg,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                        ) {
+                            Text(
+                                text = "Selected ${requiredDurationMinutes} min service ke liye abhi koi khali slot nahi bacha hai — alag date ya kam time wali service chunein.",
+                                color = StatusBusy,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -567,7 +595,7 @@ private fun CustomerSalonBookingView(
                                 color = bg,
                                 border = BorderStroke(1.2.dp, borderColor),
                                 modifier = Modifier
-                                    .width(104.dp)
+                                    .width(124.dp)
                                     .clickable(enabled = slot.isAvailable) {
                                         selectedSlotMinute = slot.startMinute
                                     }
@@ -583,14 +611,20 @@ private fun CustomerSalonBookingView(
                                         color = fg
                                     )
                                     Text(
+                                        text = "to ${formatMinuteAmPm(slot.endMinute)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = fg.copy(alpha = 0.85f)
+                                    )
+                                    Text(
                                         text = when {
-                                            slot.isBooked -> "Booked"
+                                            slot.isBooked -> "Booked (${slot.durationMinutes}m)"
                                             slot.isBlocked -> "Break"
                                             slot.isPast -> "Passed"
-                                            isSelected -> "Selected"
-                                            else -> "Free"
+                                            isSelected -> "Selected (${slot.durationMinutes}m)"
+                                            else -> "Free (${slot.durationMinutes}m)"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = fg
                                     )
                                 }
@@ -609,7 +643,7 @@ private fun CustomerSalonBookingView(
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Selected Services (${chosenServices.size})", style = MaterialTheme.typography.bodySmall)
+                            Text("Selected (${chosenServices.size}) • Time: $requiredDurationMinutes min", style = MaterialTheme.typography.bodySmall)
                             Text("Rs.$rawTotalPrice", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                         }
                         if (salonDiscountInr > 0 && activeSalonOffer != null) {
@@ -624,9 +658,9 @@ private fun CustomerSalonBookingView(
                         }
                         Text(
                             text = if (selectedSlot != null) {
-                                "Your Turn: ${selectedDate.label}, ${selectedSlot.label}"
+                                "Your Turn: ${selectedDate.label}, ${selectedSlot.label} (${selectedSlot.durationMinutes} min)"
                             } else {
-                                "Please tap any Green/Free 20-min slot above"
+                                "Please tap any Green/Free slot above"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
@@ -689,7 +723,7 @@ private fun CustomerSalonBookingView(
                             Text("${b.dateKey} • ${b.slotLabel}", fontWeight = FontWeight.Bold, color = ApnoCobalt)
                             Text(b.status.label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                         }
-                        Text("${b.salonWorkerName} • ${b.serviceNames}", style = MaterialTheme.typography.bodySmall)
+                        Text("${b.salonWorkerName} • ${b.serviceNames} (${b.durationMinutes} min)", style = MaterialTheme.typography.bodySmall)
                         Text("Total: Rs.${b.totalPriceInr} • 5-min reminder ring enabled", style = MaterialTheme.typography.labelSmall, color = StatusAvailable)
                     }
                 }
@@ -919,7 +953,7 @@ private fun SalonWorkerDeskView(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Schedule, contentDescription = null, tint = ApnoCobalt)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Slot Timing & 20-Min Control", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                        Text("Slot Timing & Default Duration", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Open: ${formatMinuteAmPm(openMin)}", fontWeight = FontWeight.SemiBold)
@@ -935,7 +969,7 @@ private fun SalonWorkerDeskView(
                             OutlinedButton(onClick = { closeMin = (closeMin + 60).coerceAtMost(1380) }) { Text("+1h") }
                         }
                     }
-                    Text("Slot Duration", style = MaterialTheme.typography.labelMedium)
+                    Text("Default Slot Step (Per-service time overrides this)", style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(15, 20, 30).forEach { mins ->
                             FilterChip(
@@ -1028,7 +1062,7 @@ private fun SalonWorkerDeskView(
         item {
             val sOffer = uiState.salonOffer
             var offerTitle by remember(sOffer) { mutableStateOf(sOffer?.title ?: "Salon Welcome Offer") }
-            var offerSubtitle by remember(sOffer) { mutableStateOf(sOffer?.subtitle ?: "Get 20% OFF (up to Rs.50) on your first Hair Salon 20-min slot!") }
+            var offerSubtitle by remember(sOffer) { mutableStateOf(sOffer?.subtitle ?: "Get 20% OFF (up to Rs.50) on your first Hair Salon slot!") }
             var offerCode by remember(sOffer) { mutableStateOf(sOffer?.promoCode ?: "SALONFIRST20") }
             var offerPercent by remember(sOffer) { mutableStateOf((sOffer?.discountPercent ?: 20).toString()) }
             var offerMax by remember(sOffer) { mutableStateOf((sOffer?.maxDiscountInr ?: 50).toString()) }
@@ -1088,7 +1122,7 @@ private fun SalonWorkerDeskView(
                             Text(b.status.label, color = ApnoCobalt, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                         }
                         Text("${b.dateKey} • ${b.customerPhone}", style = MaterialTheme.typography.bodySmall)
-                        Text("${b.serviceNames} • Rs.${b.totalPriceInr}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Text("${b.serviceNames} (${b.durationMinutes} min) • Rs.${b.totalPriceInr}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (b.status == BookingStatus.PENDING) {
                                 Button(
@@ -1220,47 +1254,167 @@ fun buildNext3DaysOptions(): List<SalonDateOption> {
     }
 }
 
+private fun parseMinutesFromAmPm(raw: String): Int? {
+    val m = Regex("""^(\d{1,2}):(\d{2})\s*(AM|PM)$""", RegexOption.IGNORE_CASE).find(raw.trim()) ?: return null
+    val h12 = m.groupValues[1].toIntOrNull() ?: return null
+    val min = m.groupValues[2].toIntOrNull() ?: return null
+    val amPm = m.groupValues[3].uppercase(Locale.US)
+    val h24 = when {
+        amPm == "AM" && h12 == 12 -> 0
+        amPm == "PM" && h12 != 12 -> h12 + 12
+        else -> h12
+    }
+    return h24 * 60 + min
+}
+
+fun resolveSalonBookingDurationMinutes(
+    booking: SalonBookingEntity,
+    fallbackMinutes: Int = 20
+): Int {
+    if (booking.durationMinutes > 0 && booking.durationMinutes != 20) {
+        return booking.durationMinutes.coerceIn(5, 240)
+    }
+    val parts = booking.slotLabel.split("-").map { it.trim() }
+    if (parts.size == 2) {
+        val endMin = parseMinutesFromAmPm(parts[1])
+        if (endMin != null && endMin > booking.slotStartMinute) {
+            return (endMin - booking.slotStartMinute).coerceIn(5, 240)
+        }
+    }
+    return if (booking.durationMinutes > 0) booking.durationMinutes.coerceIn(5, 240)
+    else fallbackMinutes.coerceIn(5, 240)
+}
+
 fun generateSalonSlots(
     worker: SalonWorkerEntity,
     dateOption: SalonDateOption,
-    bookings: List<SalonBookingEntity>
+    bookings: List<SalonBookingEntity>,
+    requiredDurationMinutes: Int = worker.slotDurationMinutes.coerceIn(10, 60),
+    nowMinuteOverride: Int? = null
 ): List<SalonTimeSlotUi> {
-    val step = worker.slotDurationMinutes.coerceIn(10, 60)
-    val blockedSet = worker.blockedSlotKeys.split(",").filter { it.isNotBlank() }.toSet()
-    val nowCal = Calendar.getInstance()
-    val nowMinute = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+    val baseStep = worker.slotDurationMinutes.coerceIn(10, 60)
+    val serviceDuration = requiredDurationMinutes.coerceIn(5, 240)
+    val blockedRanges = worker.blockedSlotKeys
+        .split(",")
+        .mapNotNull { key ->
+            val parts = key.split("|")
+            if (parts.size == 2 && parts[0] == dateOption.dateKey) {
+                parts[1].toIntOrNull()?.let { start -> start to (start + baseStep) }
+            } else null
+        }
+        .sortedBy { it.first }
 
-    val list = mutableListOf<SalonTimeSlotUi>()
-    var cur = worker.openStartMinute
-    while (cur + step <= worker.closeEndMinute) {
-        val end = cur + step
-        val booked = bookings.any {
+    val activeBookings = bookings
+        .filter {
             it.salonWorkerId == worker.id &&
                 it.dateKey == dateOption.dateKey &&
-                it.slotStartMinute == cur &&
                 it.status != BookingStatus.CANCELLED
         }
-        val blocked = "${dateOption.dateKey}|$cur" in blockedSet
-        val past = dateOption.isToday && cur <= nowMinute
+        .map { b ->
+            val dur = resolveSalonBookingDurationMinutes(b, baseStep)
+            b.slotStartMinute to (b.slotStartMinute + dur)
+        }
+        .sortedBy { it.first }
+
+    val nowMinute = nowMinuteOverride ?: run {
+        val nowCal = Calendar.getInstance()
+        nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+    }
+
+    fun epochForMinute(minuteOfDay: Int): Long {
         val slotCal = Calendar.getInstance().apply {
             timeInMillis = dateOption.dayStartEpochMillis
-            set(Calendar.HOUR_OF_DAY, cur / 60)
-            set(Calendar.MINUTE, cur % 60)
+            set(Calendar.HOUR_OF_DAY, minuteOfDay / 60)
+            set(Calendar.MINUTE, minuteOfDay % 60)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
+        return slotCal.timeInMillis
+    }
+
+    val list = mutableListOf<SalonTimeSlotUi>()
+    var cur = worker.openStartMinute
+    while (cur < worker.closeEndMinute) {
+        // 1. If cur falls inside (or at the start of) an active booking, emit that booked block and jump to its exact end time
+        val coveringBooking = activeBookings
+            .filter { it.first <= cur && cur < it.second }
+            .maxByOrNull { it.second }
+        if (coveringBooking != null) {
+            val (bStart, bEnd) = coveringBooking
+            list.add(
+                SalonTimeSlotUi(
+                    startMinute = bStart,
+                    endMinute = bEnd,
+                    label = "${formatMinuteAmPm(bStart)} - ${formatMinuteAmPm(bEnd)}",
+                    epochMillis = epochForMinute(bStart),
+                    isBooked = true,
+                    isBlocked = false,
+                    isPast = false,
+                    durationMinutes = (bEnd - bStart).coerceAtLeast(5)
+                )
+            )
+            cur = maxOf(cur + 1, bEnd)
+            continue
+        }
+
+        val slotEnd = cur + serviceDuration
+        if (slotEnd > worker.closeEndMinute) {
+            // Still display any remaining booked slots before closing time
+            val remainingBooking = activeBookings.firstOrNull { it.first >= cur && it.first < worker.closeEndMinute }
+            if (remainingBooking != null) {
+                cur = remainingBooking.first
+                continue
+            }
+            break
+        }
+
+        // 2. If [cur, cur + serviceDuration) would overlap a future booking, do not allow booking here — advance to that booking
+        val upcomingBooking = activeBookings
+            .filter { it.first >= cur && it.first < slotEnd }
+            .minByOrNull { it.first }
+        if (upcomingBooking != null) {
+            cur = upcomingBooking.first
+            continue
+        }
+
+        // 3. Respect worker's manual Break / Blocked slots
+        val hitBlock = blockedRanges.firstOrNull { cur < it.second && slotEnd > it.first }
+        if (hitBlock != null) {
+            if (cur >= hitBlock.first && cur < hitBlock.second) {
+                list.add(
+                    SalonTimeSlotUi(
+                        startMinute = hitBlock.first,
+                        endMinute = hitBlock.second,
+                        label = "${formatMinuteAmPm(hitBlock.first)} - ${formatMinuteAmPm(hitBlock.second)}",
+                        epochMillis = epochForMinute(hitBlock.first),
+                        isBooked = false,
+                        isBlocked = true,
+                        isPast = false,
+                        durationMinutes = (hitBlock.second - hitBlock.first).coerceAtLeast(5)
+                    )
+                )
+                cur = maxOf(cur + 1, hitBlock.second)
+            } else {
+                cur = hitBlock.first
+            }
+            continue
+        }
+
+        // 4. Otherwise [cur, slotEnd) is completely free for the selected service duration!
+        val past = dateOption.isToday && cur <= nowMinute
         list.add(
             SalonTimeSlotUi(
                 startMinute = cur,
-                endMinute = end,
-                label = "${formatMinuteAmPm(cur)} - ${formatMinuteAmPm(end)}",
-                epochMillis = slotCal.timeInMillis,
-                isBooked = booked,
-                isBlocked = blocked,
-                isPast = past
+                endMinute = slotEnd,
+                label = "${formatMinuteAmPm(cur)} - ${formatMinuteAmPm(slotEnd)}",
+                epochMillis = epochForMinute(cur),
+                isBooked = false,
+                isBlocked = false,
+                isPast = past,
+                durationMinutes = serviceDuration
             )
         )
-        cur += step
+        cur += serviceDuration
     }
     return list
 }

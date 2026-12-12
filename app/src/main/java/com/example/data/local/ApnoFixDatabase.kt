@@ -43,7 +43,7 @@ class ApnoFixConverters {
         SalonServiceItemEntity::class,
         SalonBookingEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(ApnoFixConverters::class)
@@ -110,6 +110,14 @@ abstract class ApnoFixDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE salon_bookings ADD COLUMN durationMinutes INTEGER NOT NULL DEFAULT 20"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ApnoFixDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -117,7 +125,7 @@ abstract class ApnoFixDatabase : RoomDatabase() {
                     ApnoFixDatabase::class.java,
                     "apnofix_db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

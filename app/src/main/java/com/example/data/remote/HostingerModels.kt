@@ -113,6 +113,7 @@ data class RemoteSalonBookingDto(
     @Json(name = "slot_start_minute") val slotStartMinute: Int,
     @Json(name = "slot_label") val slotLabel: String,
     @Json(name = "slot_epoch_millis") val slotEpochMillis: Long,
+    @Json(name = "duration_minutes") val durationMinutes: Int = 20,
     val status: String = "PENDING"
 )
 

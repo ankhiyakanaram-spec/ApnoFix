@@ -169,4 +169,7 @@ interface ApnoFixDao {
 
     @Query("SELECT COUNT(*) FROM salon_bookings WHERE salonWorkerId = :workerId AND dateKey = :dateKey AND slotStartMinute = :slotStartMinute AND status != 'CANCELLED'")
     suspend fun countActiveBookingsForSlot(workerId: Int, dateKey: String, slotStartMinute: Int): Int
+
+    @Query("SELECT * FROM salon_bookings WHERE salonWorkerId = :workerId AND dateKey = :dateKey AND status != 'CANCELLED'")
+    suspend fun getActiveSalonBookingsForDate(workerId: Int, dateKey: String): List<SalonBookingEntity>
 }
