@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -71,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -160,7 +162,7 @@ fun SalonScreen(
             it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(uiState.session.phone, it.phone)
         }
     }
-    var workerDeskMode by remember { mutableStateOf(false) }
+    var workerDeskMode by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -169,8 +171,8 @@ fun SalonScreen(
         }
     }
 
-    LaunchedEffect(isRegisteredSalonWorker) {
-        if (!isRegisteredSalonWorker) {
+    LaunchedEffect(isRegisteredSalonWorker, uiState.salonWorkers) {
+        if (uiState.salonWorkers.isNotEmpty() && !isRegisteredSalonWorker) {
             workerDeskMode = false
         }
     }
@@ -257,10 +259,10 @@ private fun CustomerSalonBookingView(
 ) {
     val context = LocalContext.current
     val workers = uiState.salonWorkers
-    var selectedWorkerId by remember(workers) { mutableIntStateOf(workers.firstOrNull()?.id ?: 0) }
+    var selectedWorkerId by rememberSaveable { mutableIntStateOf(0) }
     val selectedWorker = workers.firstOrNull { it.id == selectedWorkerId } ?: workers.firstOrNull()
 
-    val workerServices = remember(uiState.salonServices, selectedWorker) {
+    val workerServices = remember(uiState.salonServices, selectedWorker?.id) {
         if (selectedWorker == null) emptyList()
         else uiState.salonServices.filter { it.salonWorkerId == selectedWorker.id && it.isActive }
     }
@@ -278,7 +280,7 @@ private fun CustomerSalonBookingView(
     }
 
     val dateOptions = remember { buildNext3DaysOptions() }
-    var selectedDateIndex by remember { mutableIntStateOf(0) }
+    var selectedDateIndex by rememberSaveable { mutableIntStateOf(0) }
     val selectedDate = dateOptions[selectedDateIndex]
 
     var currentMinute by remember {
@@ -305,24 +307,27 @@ private fun CustomerSalonBookingView(
     }
 
     val nextFreeSlot = slots.firstOrNull { it.isAvailable }
-    var selectedSlotMinute by remember(selectedWorker?.id, selectedDate.dateKey, requiredDurationMinutes, slots) {
+    var selectedSlotMinute by remember(selectedWorker?.id, selectedDate.dateKey, requiredDurationMinutes) {
         mutableStateOf(nextFreeSlot?.startMinute)
     }
     val selectedSlot = slots.firstOrNull { it.startMinute == selectedSlotMinute && it.isAvailable }
+        ?: nextFreeSlot
     val rawTotalPrice = chosenServices.sumOf { it.priceInr }
     val activeSalonOffer = uiState.salonOffer
     val salonDiscountInr = if (uiState.isEligibleForSalonOffer && activeSalonOffer != null && activeSalonOffer.isActive && rawTotalPrice > 0) {
         (rawTotalPrice * activeSalonOffer.discountPercent / 100.0).roundToInt().coerceAtMost(activeSalonOffer.maxDiscountInr)
     } else 0
     val totalPrice = (rawTotalPrice - salonDiscountInr).coerceAtLeast(0)
+    val customerListState = rememberLazyListState()
 
     LazyColumn(
+        state = customerListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Salon Hero Banner
-        item {
+        item(key = "salon_hero") {
             Card(
                 shape = RoundedCornerShape(22.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
@@ -383,7 +388,7 @@ private fun CustomerSalonBookingView(
         }
 
         // Next Free Turn & 5-Min Alert Card
-        item {
+        item(key = "salon_next_free") {
             Surface(
                 color = StatusAvailableBg,
                 shape = RoundedCornerShape(16.dp),
@@ -417,7 +422,7 @@ private fun CustomerSalonBookingView(
 
         // Salon Welcome Offer Card
         uiState.salonOffer?.let { sOffer ->
-            item {
+            item(key = "salon_offer") {
                 NewCustomerOfferCard(
                     offer = sOffer,
                     isEligible = uiState.isEligibleForSalonOffer,
@@ -428,7 +433,7 @@ private fun CustomerSalonBookingView(
 
         // Salon Worker Selector (if multiple created by Owner)
         if (workers.isNotEmpty()) {
-            item {
+            item(key = "salon_worker_picker") {
                 Text("Select Salon / Barber", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -470,7 +475,7 @@ private fun CustomerSalonBookingView(
 
         if (selectedWorker != null) {
             // Fixed Rate Card Dropdown Menu (No service auto-selected)
-            item {
+            item(key = "salon_rate_card") {
                 Text(
                     text = "Fixed Rate Card (Shaving, Cutting, Facial)",
                     style = MaterialTheme.typography.titleSmall,
@@ -607,7 +612,7 @@ private fun CustomerSalonBookingView(
             }
 
             // Date Selector
-            item {
+            item(key = "salon_dates") {
                 Text("Select Date", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -622,7 +627,7 @@ private fun CustomerSalonBookingView(
             }
 
             // Dynamic Service-Duration Slot Picker (Red = Already Booked)
-            item {
+            item(key = "salon_slots") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -765,7 +770,7 @@ private fun CustomerSalonBookingView(
             }
 
             // Confirm Slot CTA
-            item {
+            item(key = "salon_confirm") {
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -841,7 +846,7 @@ private fun CustomerSalonBookingView(
             }
         }
 
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        item(key = "salon_bottom_spacer") { Spacer(modifier = Modifier.height(16.dp)) }
     }
 }
 
@@ -1008,20 +1013,22 @@ private fun SalonWorkerDeskView(
         uiState.salonBookings.filter { it.salonWorkerId == worker.id }
     }
     var editingService by remember { mutableStateOf<SalonServiceItemEntity?>(null) }
-    var showAddServiceDialog by remember { mutableStateOf(false) }
+    var showAddServiceDialog by rememberSaveable { mutableStateOf(false) }
 
     var openMin by remember(worker.id, worker.openStartMinute) { mutableIntStateOf(worker.openStartMinute) }
     var closeMin by remember(worker.id, worker.closeEndMinute) { mutableIntStateOf(worker.closeEndMinute) }
     var slotStep by remember(worker.id, worker.slotDurationMinutes) { mutableIntStateOf(worker.slotDurationMinutes) }
     val todayKey = remember { buildNext3DaysOptions().first().dateKey }
+    val deskListState = rememberLazyListState()
 
     LazyColumn(
+        state = deskListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Worker Profile Header & Availability
-        item {
+        item(key = "desk_profile") {
             Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = StatusAvailableBg)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1052,7 +1059,7 @@ private fun SalonWorkerDeskView(
         }
 
         // Slot Timing & Interval Control
-        item {
+        item(key = "desk_timing") {
             Card(shape = RoundedCornerShape(18.dp)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1132,7 +1139,7 @@ private fun SalonWorkerDeskView(
         }
 
         // Fixed Price Items Control
-        item {
+        item(key = "desk_services") {
             Card(shape = RoundedCornerShape(18.dp)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1169,7 +1176,7 @@ private fun SalonWorkerDeskView(
         }
 
         // Salon Welcome Offer Editor (Worker Control)
-        item {
+        item(key = "desk_offer") {
             val sOffer = uiState.salonOffer
             var offerTitle by remember(sOffer) { mutableStateOf(sOffer?.title ?: "Salon Welcome Offer") }
             var offerSubtitle by remember(sOffer) { mutableStateOf(sOffer?.subtitle ?: "Get 20% OFF (up to Rs.50) on your first Hair Salon slot!") }
@@ -1216,11 +1223,11 @@ private fun SalonWorkerDeskView(
         }
 
         // Worker's Salon Bookings Queue
-        item {
+        item(key = "desk_bookings_header") {
             Text("Booked Salon Slots (${myBookings.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
         if (myBookings.isEmpty()) {
-            item {
+            item(key = "desk_bookings_empty") {
                 Text("Abhi koi slot book nahi hua hai.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
@@ -1262,7 +1269,7 @@ private fun SalonWorkerDeskView(
                 }
             }
         }
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        item(key = "desk_bottom_spacer") { Spacer(modifier = Modifier.height(16.dp)) }
     }
 
     if (showAddServiceDialog || editingService != null) {

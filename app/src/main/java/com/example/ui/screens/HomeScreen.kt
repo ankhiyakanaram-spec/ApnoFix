@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -77,14 +78,16 @@ fun HomeScreen(
 ) {
     var detailWorker by remember { mutableStateOf<WorkerEntity?>(null) }
     var bookingWorker by remember { mutableStateOf<WorkerEntity?>(null) }
+    val listState = rememberLazyListState()
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Header with Logo, Customer Location & Quick Actions
-        item {
+        item(key = "home_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -156,7 +159,7 @@ fun HomeScreen(
         }
 
         // Search Bar
-        item {
+        item(key = "home_search") {
             OutlinedTextField(
                 value = uiState.searchQuery,
                 onValueChange = onSearchChange,
@@ -173,7 +176,7 @@ fun HomeScreen(
 
         // Quick Dispatch List Banner for Electrician, Plumber, CCTV & Architect workers
         if (uiState.matchedTechnicianWorker != null && uiState.technicianDispatchedBookings.isNotEmpty()) {
-            item {
+            item(key = "home_tech_banner") {
                 Card(
                     onClick = onOpenBookingsTab,
                     shape = RoundedCornerShape(18.dp),
@@ -216,7 +219,7 @@ fun HomeScreen(
         }
 
         // Real-Photo Dashboard Slider (House Wiring, Plumbing, CCTV, Architect)
-        item {
+        item(key = "home_slider") {
             ServicePhotoSlider(
                 onCategorySelected = { category ->
                     onSelectCategory(category)
@@ -225,7 +228,7 @@ fun HomeScreen(
         }
 
         // Hair Salon Zero-Wait 20-Min Slot Quick Card
-        item {
+        item(key = "home_salon_card") {
             Card(
                 onClick = onOpenSalonTab,
                 shape = RoundedCornerShape(18.dp),
@@ -277,7 +280,7 @@ fun HomeScreen(
 
         // New Customer Welcome Offer
         uiState.offer?.let { offer ->
-            item {
+            item(key = "home_offer") {
                 NewCustomerOfferCard(
                     offer = offer,
                     isEligible = uiState.isEligibleForNewCustomerOffer
@@ -286,19 +289,19 @@ fun HomeScreen(
         }
 
         // Service Categories + Available Filter
-        item {
+        item(key = "home_categories") {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                item {
+                item(key = "cat_all") {
                     FilterChip(
                         selected = uiState.selectedCategory == null,
                         onClick = { onSelectCategory(null) },
                         label = { Text("All Services") }
                     )
                 }
-                items(ServiceCategory.entries) { category ->
+                items(ServiceCategory.entries, key = { it.name }) { category ->
                     FilterChip(
                         selected = uiState.selectedCategory == category,
                         onClick = {
@@ -310,7 +313,7 @@ fun HomeScreen(
                         label = { Text(category.shortLabel) }
                     )
                 }
-                item {
+                item(key = "cat_available") {
                     FilterChip(
                         selected = uiState.onlyAvailable,
                         onClick = onToggleAvailableOnly,
@@ -329,7 +332,7 @@ fun HomeScreen(
         }
 
         // Section Title
-        item {
+        item(key = "home_section_title") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -351,7 +354,7 @@ fun HomeScreen(
         }
 
         if (uiState.filteredWorkers.isEmpty()) {
-            item {
+            item(key = "home_empty") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

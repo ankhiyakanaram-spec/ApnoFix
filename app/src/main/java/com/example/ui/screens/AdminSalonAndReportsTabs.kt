@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -118,11 +119,13 @@ fun AdminSalonWorkersTab(
         return
     }
 
+    val salonWorkersListState = rememberLazyListState()
     LazyColumn(
+        state = salonWorkersListState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "admin_sw_info") {
             Surface(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "Only Owner can add/remove Salon Workers. Workers log in via Salon -> Worker Login using their registered mobile number & PIN.",
@@ -344,11 +347,13 @@ fun AdminReportsTab(uiState: ApnoFixUiState) {
         }
     }
 
+    val reportsListState = rememberLazyListState()
     LazyColumn(
+        state = reportsListState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "reports_header") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Assessment, contentDescription = null, tint = ApnoCobalt)

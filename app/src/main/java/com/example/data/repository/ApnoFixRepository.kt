@@ -298,145 +298,170 @@ class ApnoFixRepository(
             if (!res.ok) throw IllegalStateException(res.error ?: "Sync failed")
 
             if (res.workers.isNotEmpty()) {
-                dao.deleteAllWorkers()
-                dao.insertWorkers(
-                    res.workers.map { w ->
-                        WorkerEntity(
-                            id = w.id,
-                            name = w.name,
-                            category = ServiceCategory.entries.firstOrNull { it.name == w.category }
-                                ?: ServiceCategory.ELECTRICIAN,
-                            specialty = w.specialty,
-                            villageArea = w.villageArea,
-                            phone = w.phone,
-                            experienceYears = w.experienceYears,
-                            visitChargeInr = w.visitChargeInr,
-                            availability = WorkerAvailability.entries.firstOrNull { it.name == w.availability }
-                                ?: WorkerAvailability.AVAILABLE,
-                            bio = w.bio.orEmpty(),
-                            rating = w.rating,
-                            reviewCount = w.reviewCount
-                        )
-                    }
-                )
+                val incomingWorkers = res.workers.map { w ->
+                    WorkerEntity(
+                        id = w.id,
+                        name = w.name,
+                        category = ServiceCategory.entries.firstOrNull { it.name == w.category }
+                            ?: ServiceCategory.ELECTRICIAN,
+                        specialty = w.specialty,
+                        villageArea = w.villageArea,
+                        phone = w.phone,
+                        experienceYears = w.experienceYears,
+                        visitChargeInr = w.visitChargeInr,
+                        availability = WorkerAvailability.entries.firstOrNull { it.name == w.availability }
+                            ?: WorkerAvailability.AVAILABLE,
+                        bio = w.bio.orEmpty(),
+                        rating = w.rating,
+                        reviewCount = w.reviewCount
+                    )
+                }.sortedBy { it.id }
+                val existingWorkers = dao.getAllWorkersSync().sortedBy { it.id }
+                if (incomingWorkers != existingWorkers) {
+                    dao.replaceAllWorkers(incomingWorkers)
+                }
             }
 
             if (res.reviews.isNotEmpty()) {
-                dao.insertReviews(
-                    res.reviews.map { r ->
-                        ReviewEntity(
-                            id = r.id,
-                            workerId = r.workerId,
-                            customerName = r.customerName,
-                            customerPhone = r.customerPhone,
-                            rating = r.rating,
-                            comment = r.comment,
-                            isVisible = r.isVisible == 1,
-                            adminReply = r.adminReply
-                        )
-                    }
-                )
+                val existingById = dao.getAllReviewsSync().associateBy { it.id }
+                val changedReviews = res.reviews.map { r ->
+                    val mapped = ReviewEntity(
+                        id = r.id,
+                        workerId = r.workerId,
+                        customerName = r.customerName,
+                        customerPhone = r.customerPhone,
+                        rating = r.rating,
+                        comment = r.comment,
+                        isVisible = r.isVisible == 1,
+                        adminReply = r.adminReply
+                    )
+                    val prev = existingById[mapped.id]
+                    if (prev != null) mapped.copy(createdAtMillis = prev.createdAtMillis) else mapped
+                }.filter { existingById[it.id] != it }
+                if (changedReviews.isNotEmpty()) {
+                    dao.insertReviews(changedReviews)
+                }
             }
 
             res.offer?.let { o ->
-                dao.saveOffer(
-                    OfferEntity(
-                        id = 1,
-                        title = o.title,
-                        subtitle = o.subtitle,
-                        promoCode = o.promoCode,
-                        discountPercent = o.discountPercent,
-                        maxDiscountInr = o.maxDiscountInr,
-                        isActive = o.isActive == 1
-                    )
+                val prev = dao.getOfferSync()
+                val mapped = OfferEntity(
+                    id = 1,
+                    title = o.title,
+                    subtitle = o.subtitle,
+                    promoCode = o.promoCode,
+                    discountPercent = o.discountPercent,
+                    maxDiscountInr = o.maxDiscountInr,
+                    isActive = o.isActive == 1
                 )
+                if (prev != mapped) {
+                    dao.saveOffer(mapped)
+                }
             }
 
             res.salonOffer?.let { so ->
-                dao.saveOffer(
-                    OfferEntity(
-                        id = 2,
-                        title = so.title,
-                        subtitle = so.subtitle,
-                        promoCode = so.promoCode,
-                        discountPercent = so.discountPercent,
-                        maxDiscountInr = so.maxDiscountInr,
-                        isActive = so.isActive == 1
-                    )
+                val prev = dao.getSalonOfferSync()
+                val mapped = OfferEntity(
+                    id = 2,
+                    title = so.title,
+                    subtitle = so.subtitle,
+                    promoCode = so.promoCode,
+                    discountPercent = so.discountPercent,
+                    maxDiscountInr = so.maxDiscountInr,
+                    isActive = so.isActive == 1
                 )
+                if (prev != mapped) {
+                    dao.saveOffer(mapped)
+                }
             }
 
             if (res.salonWorkers.isNotEmpty()) {
-                dao.deleteAllSalonWorkers()
-                dao.insertSalonWorkers(
-                    res.salonWorkers.map { sw ->
-                        SalonWorkerEntity(
-                            id = sw.id,
-                            workerCode = sw.workerCode,
-                            passcode = sw.passcode,
-                            shopName = sw.shopName,
-                            barberName = sw.barberName,
-                            villageArea = sw.villageArea,
-                            phone = sw.phone,
-                            availability = WorkerAvailability.entries.firstOrNull { it.name == sw.availability }
-                                ?: WorkerAvailability.AVAILABLE,
-                            openStartMinute = sw.openStartMinute,
-                            closeEndMinute = sw.closeEndMinute,
-                            slotDurationMinutes = sw.slotDurationMinutes.coerceIn(10, 60),
-                            blockedSlotKeys = sw.blockedSlotKeys
-                        )
-                    }
-                )
+                val incomingSw = res.salonWorkers.map { sw ->
+                    SalonWorkerEntity(
+                        id = sw.id,
+                        workerCode = sw.workerCode,
+                        passcode = sw.passcode,
+                        shopName = sw.shopName,
+                        barberName = sw.barberName,
+                        villageArea = sw.villageArea,
+                        phone = sw.phone,
+                        availability = WorkerAvailability.entries.firstOrNull { it.name == sw.availability }
+                            ?: WorkerAvailability.AVAILABLE,
+                        openStartMinute = sw.openStartMinute,
+                        closeEndMinute = sw.closeEndMinute,
+                        slotDurationMinutes = sw.slotDurationMinutes.coerceIn(10, 60),
+                        blockedSlotKeys = sw.blockedSlotKeys
+                    )
+                }.sortedBy { it.id }
+                val existingSw = dao.getAllSalonWorkersSync().sortedBy { it.id }
+                if (incomingSw != existingSw) {
+                    dao.replaceAllSalonWorkers(incomingSw)
+                }
             }
 
             if (res.salonServices.isNotEmpty()) {
-                dao.deleteAllSalonServices()
-                dao.insertSalonServices(
-                    res.salonServices.map { ss ->
-                        SalonServiceItemEntity(
-                            id = ss.id,
-                            salonWorkerId = ss.salonWorkerId,
-                            name = ss.name,
-                            priceInr = ss.priceInr,
-                            durationMinutes = ss.durationMinutes,
-                            isActive = ss.isActive == 1
-                        )
-                    }
-                )
+                val incomingServices = res.salonServices.map { ss ->
+                    SalonServiceItemEntity(
+                        id = ss.id,
+                        salonWorkerId = ss.salonWorkerId,
+                        name = ss.name,
+                        priceInr = ss.priceInr,
+                        durationMinutes = ss.durationMinutes,
+                        isActive = ss.isActive == 1
+                    )
+                }.sortedBy { it.id }
+                val existingServices = dao.getAllSalonServicesSync().sortedBy { it.id }
+                if (incomingServices != existingServices) {
+                    dao.replaceAllSalonServices(incomingServices)
+                }
             }
 
-            prefs.setRemoteAdminClaimed(res.adminClaimed)
+            if (session.remoteAdminClaimed != res.adminClaimed) {
+                prefs.setRemoteAdminClaimed(res.adminClaimed)
+            }
 
             if (res.bookings.isNotEmpty()) {
-                dao.insertBookings(res.bookings.map { it.toEntity() })
+                val existingBookingsById = dao.getAllBookingsSync().associateBy { it.id }
+                val changedBookings = res.bookings.map { dto ->
+                    val entity = dto.toEntity()
+                    val prev = existingBookingsById[entity.id]
+                    if (prev != null) entity.copy(createdAtMillis = prev.createdAtMillis) else entity
+                }.filter { existingBookingsById[it.id] != it }
+                if (changedBookings.isNotEmpty()) {
+                    dao.insertBookings(changedBookings)
+                }
             }
 
             if (res.salonBookings.isNotEmpty()) {
-                res.salonBookings.forEach { sb ->
+                val existingSbById = dao.getAllSalonBookingsSync().associateBy { it.id }
+                val changedSb = res.salonBookings.map { sb ->
                     val status = BookingStatus.entries.firstOrNull { it.name == sb.status }
                         ?: BookingStatus.PENDING
-                    dao.insertSalonBooking(
-                        SalonBookingEntity(
-                            id = sb.id,
-                            salonWorkerId = sb.salonWorkerId,
-                            salonWorkerName = sb.salonWorkerName,
-                            salonWorkerPhone = sb.salonWorkerPhone,
-                            customerName = sb.customerName,
-                            customerPhone = sb.customerPhone,
-                            customerAddress = sb.customerAddress,
-                            serviceNames = sb.serviceNames,
-                            totalPriceInr = sb.totalPriceInr,
-                            dateKey = sb.dateKey,
-                            slotStartMinute = sb.slotStartMinute,
-                            slotLabel = sb.slotLabel,
-                            slotEpochMillis = sb.slotEpochMillis,
-                            durationMinutes = sb.durationMinutes.coerceIn(5, 240),
-                            status = status
-                        )
+                    val mapped = SalonBookingEntity(
+                        id = sb.id,
+                        salonWorkerId = sb.salonWorkerId,
+                        salonWorkerName = sb.salonWorkerName,
+                        salonWorkerPhone = sb.salonWorkerPhone,
+                        customerName = sb.customerName,
+                        customerPhone = sb.customerPhone,
+                        customerAddress = sb.customerAddress,
+                        serviceNames = sb.serviceNames,
+                        totalPriceInr = sb.totalPriceInr,
+                        dateKey = sb.dateKey,
+                        slotStartMinute = sb.slotStartMinute,
+                        slotLabel = sb.slotLabel,
+                        slotEpochMillis = sb.slotEpochMillis,
+                        durationMinutes = sb.durationMinutes.coerceIn(5, 240),
+                        status = status
                     )
                     if (status == BookingStatus.CANCELLED || status == BookingStatus.COMPLETED) {
                         SalonReminderScheduler.cancelReminder(appContext, sb.id)
                     }
+                    val prev = existingSbById[mapped.id]
+                    if (prev != null) mapped.copy(createdAtMillis = prev.createdAtMillis) else mapped
+                }.filter { existingSbById[it.id] != it }
+                if (changedSb.isNotEmpty()) {
+                    dao.insertSalonBookings(changedSb)
                 }
             }
 
@@ -464,7 +489,15 @@ class ApnoFixRepository(
             val adminRes = api.adminBookings("Bearer $bearerToken", visitorId = deviceId)
             if (adminRes.ok) {
                 if (adminRes.bookings.isNotEmpty()) {
-                    dao.insertBookings(adminRes.bookings.map { it.toEntity() })
+                    val existingById = dao.getAllBookingsSync().associateBy { it.id }
+                    val changed = adminRes.bookings.map { dto ->
+                        val entity = dto.toEntity()
+                        val prev = existingById[entity.id]
+                        if (prev != null) entity.copy(createdAtMillis = prev.createdAtMillis) else entity
+                    }.filter { existingById[it.id] != it }
+                    if (changed.isNotEmpty()) {
+                        dao.insertBookings(changed)
+                    }
                 }
                 adminRes.stats?.let { _visitorStats.value = it.toDomain() }
             }
@@ -512,12 +545,15 @@ class ApnoFixRepository(
         runCatching {
             val res = api.bootstrap(session.phone, visitorId = deviceId, isVisit = 0)
             if (res.ok) {
-                prefs.setRemoteAdminClaimed(res.adminClaimed)
-                res.salonBookings.forEach { sb ->
-                    val status = BookingStatus.entries.firstOrNull { it.name == sb.status }
-                        ?: BookingStatus.PENDING
-                    dao.insertSalonBooking(
-                        SalonBookingEntity(
+                if (session.remoteAdminClaimed != res.adminClaimed) {
+                    prefs.setRemoteAdminClaimed(res.adminClaimed)
+                }
+                if (res.salonBookings.isNotEmpty()) {
+                    val existingSbById = dao.getAllSalonBookingsSync().associateBy { it.id }
+                    val changedSb = res.salonBookings.map { sb ->
+                        val status = BookingStatus.entries.firstOrNull { it.name == sb.status }
+                            ?: BookingStatus.PENDING
+                        val mapped = SalonBookingEntity(
                             id = sb.id,
                             salonWorkerId = sb.salonWorkerId,
                             salonWorkerName = sb.salonWorkerName,
@@ -534,9 +570,14 @@ class ApnoFixRepository(
                             durationMinutes = sb.durationMinutes.coerceIn(5, 240),
                             status = status
                         )
-                    )
-                    if (status == BookingStatus.CANCELLED || status == BookingStatus.COMPLETED) {
-                        SalonReminderScheduler.cancelReminder(appContext, sb.id)
+                        if (status == BookingStatus.CANCELLED || status == BookingStatus.COMPLETED) {
+                            SalonReminderScheduler.cancelReminder(appContext, sb.id)
+                        }
+                        val prev = existingSbById[mapped.id]
+                        if (prev != null) mapped.copy(createdAtMillis = prev.createdAtMillis) else mapped
+                    }.filter { existingSbById[it.id] != it }
+                    if (changedSb.isNotEmpty()) {
+                        dao.insertSalonBookings(changedSb)
                     }
                 }
             }

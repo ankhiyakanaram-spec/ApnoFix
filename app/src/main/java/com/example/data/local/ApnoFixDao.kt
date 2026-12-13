@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -32,8 +33,17 @@ interface ApnoFixDao {
     @Query("DELETE FROM workers WHERE id = :workerId")
     suspend fun deleteWorker(workerId: Int)
 
+    @Query("SELECT * FROM workers ORDER BY id ASC")
+    suspend fun getAllWorkersSync(): List<WorkerEntity>
+
     @Query("DELETE FROM workers")
     suspend fun deleteAllWorkers()
+
+    @Transaction
+    suspend fun replaceAllWorkers(workers: List<WorkerEntity>) {
+        deleteAllWorkers()
+        insertWorkers(workers)
+    }
 
     @Query("SELECT COUNT(*) FROM workers")
     suspend fun countWorkers(): Int
@@ -44,6 +54,9 @@ interface ApnoFixDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReview(review: ReviewEntity): Long
+
+    @Query("SELECT * FROM reviews ORDER BY id ASC")
+    suspend fun getAllReviewsSync(): List<ReviewEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReviews(reviews: List<ReviewEntity>)
@@ -92,6 +105,9 @@ interface ApnoFixDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBooking(booking: BookingEntity): Long
 
+    @Query("SELECT * FROM bookings ORDER BY id ASC")
+    suspend fun getAllBookingsSync(): List<BookingEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBookings(bookings: List<BookingEntity>)
 
@@ -132,6 +148,12 @@ interface ApnoFixDao {
     @Query("DELETE FROM salon_workers")
     suspend fun deleteAllSalonWorkers()
 
+    @Transaction
+    suspend fun replaceAllSalonWorkers(workers: List<SalonWorkerEntity>) {
+        deleteAllSalonWorkers()
+        insertSalonWorkers(workers)
+    }
+
     @Query("UPDATE salon_workers SET availability = :availability WHERE id = :workerId")
     suspend fun updateSalonWorkerAvailability(workerId: Int, availability: WorkerAvailability)
 
@@ -141,6 +163,9 @@ interface ApnoFixDao {
     // Hair Salon Services & Fixed Prices
     @Query("SELECT * FROM salon_services ORDER BY id ASC")
     fun observeAllSalonServices(): Flow<List<SalonServiceItemEntity>>
+
+    @Query("SELECT * FROM salon_services ORDER BY id ASC")
+    suspend fun getAllSalonServicesSync(): List<SalonServiceItemEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSalonService(item: SalonServiceItemEntity): Long
@@ -154,9 +179,21 @@ interface ApnoFixDao {
     @Query("DELETE FROM salon_services")
     suspend fun deleteAllSalonServices()
 
+    @Transaction
+    suspend fun replaceAllSalonServices(items: List<SalonServiceItemEntity>) {
+        deleteAllSalonServices()
+        insertSalonServices(items)
+    }
+
     // Hair Salon Slot Bookings
     @Query("SELECT * FROM salon_bookings ORDER BY slotEpochMillis DESC, id DESC")
     fun observeAllSalonBookings(): Flow<List<SalonBookingEntity>>
+
+    @Query("SELECT * FROM salon_bookings ORDER BY id ASC")
+    suspend fun getAllSalonBookingsSync(): List<SalonBookingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSalonBookings(bookings: List<SalonBookingEntity>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSalonBooking(booking: SalonBookingEntity): Long

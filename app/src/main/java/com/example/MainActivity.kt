@@ -40,6 +40,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -95,9 +97,9 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
 
-    var showSplash by remember { mutableStateOf(true) }
-    var currentTab by remember { mutableStateOf(AppTab.HOME) }
-    var showOwnerDashboard by remember { mutableStateOf(false) }
+    var showSplash by rememberSaveable { mutableStateOf(true) }
+    var currentTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
+    var showOwnerDashboard by rememberSaveable { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -194,6 +196,7 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
     }
 
     val isExpandedScreen = LocalConfiguration.current.screenWidthDp >= 600
+    val tabStateHolder = rememberSaveableStateHolder()
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -247,66 +250,68 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (currentTab) {
-                        AppTab.HOME -> HomeScreen(
-                            uiState = uiState,
-                            onSelectCategory = viewModel::selectCategory,
-                            onToggleAvailableOnly = viewModel::toggleOnlyAvailable,
-                            onSearchChange = viewModel::updateSearchQuery,
-                            onConfirmBooking = viewModel::createBooking,
-                            onSubmitReview = viewModel::submitReview,
-                            onSyncClick = viewModel::syncNow,
-                            onOpenAdminTab = { showOwnerDashboard = true },
-                            onOpenSalonTab = { currentTab = AppTab.SALON },
-                            onOpenBookingsTab = { currentTab = AppTab.BOOKINGS }
-                        )
+                    tabStateHolder.SaveableStateProvider(currentTab.route) {
+                        when (currentTab) {
+                            AppTab.HOME -> HomeScreen(
+                                uiState = uiState,
+                                onSelectCategory = viewModel::selectCategory,
+                                onToggleAvailableOnly = viewModel::toggleOnlyAvailable,
+                                onSearchChange = viewModel::updateSearchQuery,
+                                onConfirmBooking = viewModel::createBooking,
+                                onSubmitReview = viewModel::submitReview,
+                                onSyncClick = viewModel::syncNow,
+                                onOpenAdminTab = { showOwnerDashboard = true },
+                                onOpenSalonTab = { currentTab = AppTab.SALON },
+                                onOpenBookingsTab = { currentTab = AppTab.BOOKINGS }
+                            )
 
-                        AppTab.SALON -> SalonScreen(
-                            uiState = uiState,
-                            onBookSalonSlot = { worker, services, dateKey, startMin, label, epoch ->
-                                viewModel.createSalonBooking(
-                                    worker = worker,
-                                    selectedServices = services,
-                                    dateKey = dateKey,
-                                    slotStartMinute = startMin,
-                                    slotLabel = label,
-                                    slotEpochMillis = epoch
-                                )
-                            },
-                            onLoginSalonWorker = viewModel::loginSalonWorker,
-                            onLogoutSalonWorker = viewModel::logoutSalonWorker,
-                            onUpdateSalonWorkerSchedule = viewModel::updateSalonWorkerSelfControl,
-                            onSaveSalonService = viewModel::saveSalonServiceItem,
-                            onDeleteSalonService = viewModel::deleteSalonServiceItem,
-                            onUpdateSalonBookingStatus = viewModel::updateSalonBookingStatus,
-                            onSaveSalonOffer = viewModel::saveSalonOfferByWorker,
-                            onTestSalonAlert = viewModel::testSalonWorkerAndReminderAlert,
-                            onRefreshSilently = viewModel::refreshSalonSilently
-                        )
+                            AppTab.SALON -> SalonScreen(
+                                uiState = uiState,
+                                onBookSalonSlot = { worker, services, dateKey, startMin, label, epoch ->
+                                    viewModel.createSalonBooking(
+                                        worker = worker,
+                                        selectedServices = services,
+                                        dateKey = dateKey,
+                                        slotStartMinute = startMin,
+                                        slotLabel = label,
+                                        slotEpochMillis = epoch
+                                    )
+                                },
+                                onLoginSalonWorker = viewModel::loginSalonWorker,
+                                onLogoutSalonWorker = viewModel::logoutSalonWorker,
+                                onUpdateSalonWorkerSchedule = viewModel::updateSalonWorkerSelfControl,
+                                onSaveSalonService = viewModel::saveSalonServiceItem,
+                                onDeleteSalonService = viewModel::deleteSalonServiceItem,
+                                onUpdateSalonBookingStatus = viewModel::updateSalonBookingStatus,
+                                onSaveSalonOffer = viewModel::saveSalonOfferByWorker,
+                                onTestSalonAlert = viewModel::testSalonWorkerAndReminderAlert,
+                                onRefreshSilently = viewModel::refreshSalonSilently
+                            )
 
-                        AppTab.BOOKINGS -> BookingsScreen(
-                            uiState = uiState,
-                            onSimulateVisitAlert = viewModel::testCustomerVisitAlert,
-                            onSimulateTechnicianAlert = viewModel::testTechnicianJobAlert,
-                            onToggleTechAvailability = viewModel::toggleWorkerAvailability,
-                            onMarkJobCompleted = { bookingId ->
-                                viewModel.updateBookingStatus(bookingId, BookingStatus.COMPLETED)
-                            },
-                            onCancelSalonBooking = { salonBookingId ->
-                                viewModel.updateSalonBookingStatus(salonBookingId, BookingStatus.CANCELLED)
-                            },
-                            onRefreshSilently = viewModel::refreshBookingsSilently,
-                            onManualSync = viewModel::syncNow
-                        )
+                            AppTab.BOOKINGS -> BookingsScreen(
+                                uiState = uiState,
+                                onSimulateVisitAlert = viewModel::testCustomerVisitAlert,
+                                onSimulateTechnicianAlert = viewModel::testTechnicianJobAlert,
+                                onToggleTechAvailability = viewModel::toggleWorkerAvailability,
+                                onMarkJobCompleted = { bookingId ->
+                                    viewModel.updateBookingStatus(bookingId, BookingStatus.COMPLETED)
+                                },
+                                onCancelSalonBooking = { salonBookingId ->
+                                    viewModel.updateSalonBookingStatus(salonBookingId, BookingStatus.CANCELLED)
+                                },
+                                onRefreshSilently = viewModel::refreshBookingsSilently,
+                                onManualSync = viewModel::syncNow
+                            )
 
-                        AppTab.HELP -> HelpScreen(
-                            session = uiState.session,
-                            onLogout = {
-                                viewModel.logoutCustomer()
-                                showOwnerDashboard = false
-                                currentTab = AppTab.HOME
-                            }
-                        )
+                            AppTab.HELP -> HelpScreen(
+                                session = uiState.session,
+                                onLogout = {
+                                    viewModel.logoutCustomer()
+                                    showOwnerDashboard = false
+                                    currentTab = AppTab.HOME
+                                }
+                            )
+                        }
                     }
                 }
             }
