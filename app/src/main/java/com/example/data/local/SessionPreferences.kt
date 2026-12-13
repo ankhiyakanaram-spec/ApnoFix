@@ -9,6 +9,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -52,6 +53,7 @@ class SessionPreferences(private val context: Context) {
         val ACTIVE_SALON_WORKER_ID = intPreferencesKey("active_salon_worker_id")
         val ACTIVE_SALON_WORKER_PHONE = stringPreferencesKey("active_salon_worker_phone")
         val DEVICE_ID = stringPreferencesKey("device_id")
+        val SAVED_PROFILES_JSON = stringPreferencesKey("saved_profiles_json")
     }
 
     val sessionFlow: Flow<UserSession> = context.dataStore.data.map { prefs ->
@@ -88,13 +90,105 @@ class SessionPreferences(private val context: Context) {
         address: String,
         simVerified: Boolean
     ) {
+        val cleanName = name.trim()
+        val cleanPhone = phone.trim()
+        val cleanAddress = address.trim()
         context.dataStore.edit { prefs ->
             prefs[Keys.IS_LOGGED_IN] = true
-            prefs[Keys.NAME] = name.trim()
-            prefs[Keys.PHONE] = phone.trim()
-            prefs[Keys.ADDRESS] = address.trim()
+            prefs[Keys.NAME] = cleanName
+            prefs[Keys.PHONE] = cleanPhone
+            prefs[Keys.ADDRESS] = cleanAddress
             prefs[Keys.SIM_VERIFIED] = simVerified
+            val phone10 = cleanPhone.filter { it.isDigit() }.takeLast(10)
+            if (phone10.length == 10 && (cleanName.isNotBlank() || cleanAddress.isNotBlank())) {
+                prefs[Keys.SAVED_PROFILES_JSON] = upsertProfileJson(
+                    existingRaw = prefs[Keys.SAVED_PROFILES_JSON],
+                    phone10 = phone10,
+                    name = cleanName,
+                    address = cleanAddress
+                )
+            }
         }
+    }
+
+    suspend fun updateCustomerProfile(name: String, address: String) {
+        val cleanName = name.trim()
+        val cleanAddress = address.trim()
+        context.dataStore.edit { prefs ->
+            prefs[Keys.NAME] = cleanName
+            prefs[Keys.ADDRESS] = cleanAddress
+            val phone10 = (prefs[Keys.PHONE] ?: "").filter { it.isDigit() }.takeLast(10)
+            if (phone10.length == 10) {
+                prefs[Keys.SAVED_PROFILES_JSON] = upsertProfileJson(
+                    existingRaw = prefs[Keys.SAVED_PROFILES_JSON],
+                    phone10 = phone10,
+                    name = cleanName,
+                    address = cleanAddress
+                )
+            }
+        }
+    }
+
+    suspend fun cacheSavedProfile(phone10: String, name: String, address: String) {
+        val cleanPhone10 = phone10.filter { it.isDigit() }.takeLast(10)
+        val cleanName = name.trim()
+        val cleanAddress = address.trim()
+        if (cleanPhone10.length != 10 || (cleanName.isBlank() && cleanAddress.isBlank())) return
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SAVED_PROFILES_JSON] = upsertProfileJson(
+                existingRaw = prefs[Keys.SAVED_PROFILES_JSON],
+                phone10 = cleanPhone10,
+                name = cleanName,
+                address = cleanAddress
+            )
+        }
+    }
+
+    suspend fun getSavedProfileByPhone(phone: String): Pair<String, String>? {
+        val phone10 = phone.filter { it.isDigit() }.takeLast(10)
+        if (phone10.length != 10) return null
+        val prefs = context.dataStore.data.first()
+        val raw = prefs[Keys.SAVED_PROFILES_JSON].orEmpty()
+        if (raw.isNotBlank()) {
+            runCatching {
+                val root = JSONObject(raw)
+                val entry = root.optJSONObject(phone10)
+                if (entry != null) {
+                    val savedName = entry.optString("name", "").trim()
+                    val savedAddr = entry.optString("address", "").trim()
+                    if (savedName.isNotBlank() || savedAddr.isNotBlank()) {
+                        return savedName to savedAddr
+                    }
+                }
+            }
+        }
+        val activePhone10 = (prefs[Keys.PHONE] ?: "").filter { it.isDigit() }.takeLast(10)
+        if (activePhone10 == phone10) {
+            val savedName = (prefs[Keys.NAME] ?: "").trim()
+            val savedAddr = (prefs[Keys.ADDRESS] ?: "").trim()
+            if (savedName.isNotBlank() || savedAddr.isNotBlank()) {
+                return savedName to savedAddr
+            }
+        }
+        return null
+    }
+
+    private fun upsertProfileJson(
+        existingRaw: String?,
+        phone10: String,
+        name: String,
+        address: String
+    ): String {
+        val root = runCatching {
+            if (existingRaw.isNullOrBlank()) JSONObject() else JSONObject(existingRaw)
+        }.getOrElse { JSONObject() }
+        val prev = root.optJSONObject(phone10)
+        val entry = JSONObject().apply {
+            put("name", name.ifBlank { prev?.optString("name", "").orEmpty() })
+            put("address", address.ifBlank { prev?.optString("address", "").orEmpty() })
+        }
+        root.put(phone10, entry)
+        return root.toString()
     }
 
     suspend fun logoutCustomer() {

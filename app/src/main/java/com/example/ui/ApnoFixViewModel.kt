@@ -21,7 +21,9 @@ import com.example.data.local.WorkerAvailability
 import com.example.data.local.WorkerEntity
 import com.example.data.repository.AdminVisitorStats
 import com.example.data.repository.ApnoFixRepository
+import com.example.data.repository.RegisteredCustomerProfile
 import com.example.sim.SimPhoneDetector
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -48,7 +50,9 @@ data class ApnoFixUiState(
     val activeAlertBanner: InAppAlertBanner? = null,
     val statusMessage: String? = null,
     val isBusy: Boolean = false,
-    val visitorStats: AdminVisitorStats = AdminVisitorStats()
+    val visitorStats: AdminVisitorStats = AdminVisitorStats(),
+    val registeredProfileMatch: RegisteredCustomerProfile? = null,
+    val isLookingUpProfile: Boolean = false
 ) {
     val customerBookings: List<BookingEntity>
         get() = if (session.phone.isBlank()) emptyList()
@@ -146,6 +150,9 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
     private val activeAlertBanner = MutableStateFlow<InAppAlertBanner?>(null)
     private val statusMessage = MutableStateFlow<String?>(null)
     private val isBusy = MutableStateFlow(false)
+    private val registeredProfileMatch = MutableStateFlow<RegisteredCustomerProfile?>(null)
+    private val isLookingUpProfile = MutableStateFlow(false)
+    private var profileLookupJob: Job? = null
 
     private val filterState = combine(
         selectedCategory,
@@ -159,9 +166,11 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
     private val transientState = combine(
         activeAlertBanner,
         statusMessage,
-        isBusy
-    ) { banner, msg, busy ->
-        TransientTriple(banner, msg, busy)
+        isBusy,
+        registeredProfileMatch,
+        isLookingUpProfile
+    ) { banner, msg, busy, profileMatch, lookingUp ->
+        TransientState(banner, msg, busy, profileMatch, lookingUp)
     }
 
     private val salonState = combine(
@@ -207,7 +216,9 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
             activeAlertBanner = transient.banner,
             statusMessage = transient.message,
             isBusy = transient.isBusy,
-            visitorStats = stats
+            visitorStats = stats,
+            registeredProfileMatch = transient.registeredProfileMatch,
+            isLookingUpProfile = transient.isLookingUpProfile
         )
     }.stateIn(
         scope = viewModelScope,
@@ -268,6 +279,31 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         searchQuery.value = query
     }
 
+    fun lookupRegisteredProfileForPhone(rawPhone: String) {
+        val phone10 = SimPhoneDetector.last10Digits(rawPhone)
+        profileLookupJob?.cancel()
+        if (phone10.length != 10) {
+            isLookingUpProfile.value = false
+            registeredProfileMatch.value = null
+            return
+        }
+        profileLookupJob = viewModelScope.launch {
+            isLookingUpProfile.value = true
+            val match = repository.lookupRegisteredCustomerProfile(phone10)
+            registeredProfileMatch.value = match
+            isLookingUpProfile.value = false
+        }
+    }
+
+    fun updateCustomerProfile(name: String, address: String) {
+        viewModelScope.launch {
+            isBusy.value = true
+            repository.updateCustomerProfile(name, address)
+            isBusy.value = false
+            statusMessage.value = "Name & Address updated!"
+        }
+    }
+
     fun loginCustomer(name: String, phone: String, address: String, simVerified: Boolean) {
         viewModelScope.launch {
             isBusy.value = true
@@ -284,6 +320,9 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
 
     fun logoutCustomer() {
         viewModelScope.launch {
+            profileLookupJob?.cancel()
+            registeredProfileMatch.value = null
+            isLookingUpProfile.value = false
             repository.logoutCustomer()
             isAdminUnlocked.value = false
         }
@@ -610,10 +649,12 @@ class ApnoFixViewModel(application: Application) : AndroidViewModel(application)
         val isAdminUnlocked: Boolean
     )
 
-    private data class TransientTriple(
+    private data class TransientState(
         val banner: InAppAlertBanner?,
         val message: String?,
-        val isBusy: Boolean
+        val isBusy: Boolean,
+        val registeredProfileMatch: RegisteredCustomerProfile?,
+        val isLookingUpProfile: Boolean
     )
 
     private data class SalonQuad(

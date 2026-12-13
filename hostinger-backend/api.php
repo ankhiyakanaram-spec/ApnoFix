@@ -247,6 +247,22 @@ try {
                 $bookings = $stmt->fetchAll();
             }
 
+            $customerProfile = null;
+            if ($phone10 !== '') {
+                $custStmt = $pdo->prepare(
+                    'SELECT phone, name, address, sim_verified
+                     FROM customers
+                     WHERE RIGHT(REPLACE(REPLACE(TRIM(phone), " ", ""), "-", ""), 10) = ?
+                     ORDER BY updated_at DESC, id DESC
+                     LIMIT 1'
+                );
+                $custStmt->execute([$phone10]);
+                $custRow = $custStmt->fetch();
+                if ($custRow) {
+                    $customerProfile = $custRow;
+                }
+            }
+
             $salonWorkers = $pdo->query('SELECT * FROM salon_workers ORDER BY id ASC')->fetchAll();
             $salonServices = $pdo->query('SELECT * FROM salon_services ORDER BY id ASC')->fetchAll();
             $salonBookings = $pdo->query('SELECT * FROM salon_bookings ORDER BY created_at DESC LIMIT 200')->fetchAll();
@@ -257,6 +273,7 @@ try {
 
             sendJson([
                 'ok' => true,
+                'customer' => $customerProfile,
                 'workers' => $workers,
                 'reviews' => $reviews,
                 'offer' => $offer ?: null,
@@ -280,11 +297,27 @@ try {
                 sendJson(['ok' => false, 'error' => 'Valid phone, name, and address are required'], 400);
             }
 
-            $stmt = $pdo->prepare(
-                'INSERT INTO customers (phone, name, address, sim_verified) VALUES (?, ?, ?, ?)
-                 ON DUPLICATE KEY UPDATE name = VALUES(name), address = VALUES(address), sim_verified = VALUES(sim_verified)'
+            $phone10 = normalizePhone10($phone);
+            $existingStmt = $pdo->prepare(
+                'SELECT id FROM customers
+                 WHERE RIGHT(REPLACE(REPLACE(TRIM(phone), " ", ""), "-", ""), 10) = ?
+                 ORDER BY updated_at DESC, id DESC
+                 LIMIT 1'
             );
-            $stmt->execute([$phone, $name, $address, $simVerified]);
+            $existingStmt->execute([$phone10]);
+            $existingId = $existingStmt->fetchColumn();
+            if ($existingId) {
+                $updStmt = $pdo->prepare(
+                    'UPDATE customers SET phone = ?, name = ?, address = ?, sim_verified = ? WHERE id = ?'
+                );
+                $updStmt->execute([$phone, $name, $address, $simVerified, (int) $existingId]);
+            } else {
+                $stmt = $pdo->prepare(
+                    'INSERT INTO customers (phone, name, address, sim_verified) VALUES (?, ?, ?, ?)
+                     ON DUPLICATE KEY UPDATE name = VALUES(name), address = VALUES(address), sim_verified = VALUES(sim_verified)'
+                );
+                $stmt->execute([$phone, $name, $address, $simVerified]);
+            }
             $visitorId = trim((string) ($body['visitor_id'] ?? ''));
             recordVisitorActivity($pdo, $visitorId, $phone, false);
             sendJson(['ok' => true, 'phone' => $phone, 'name' => $name, 'address' => $address]);

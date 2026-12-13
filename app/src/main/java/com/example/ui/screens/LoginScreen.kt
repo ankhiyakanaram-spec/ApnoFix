@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -38,8 +39,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -66,6 +69,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.repository.RegisteredCustomerProfile
 import com.example.sim.DetectedSimOption
 import com.example.sim.SimPhoneDetector
 import com.example.ui.theme.ApnoCobalt
@@ -79,6 +83,9 @@ fun LoginScreen(
     initialName: String,
     initialPhone: String,
     initialAddress: String,
+    lookedUpProfile: RegisteredCustomerProfile? = null,
+    isLookingUpProfile: Boolean = false,
+    onPhoneChangedForLookup: (String) -> Unit = {},
     onLoginSubmit: (name: String, phone: String, address: String, simVerified: Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -92,6 +99,53 @@ fun LoginScreen(
     var detectedSimChoices by remember { mutableStateOf<List<DetectedSimOption>>(emptyList()) }
     var simStatusMessage by remember { mutableStateOf("Tap 'Select SIM Number' to auto-fetch your mobile number") }
     var formError by remember { mutableStateOf<String?>(null) }
+
+    var hasEditedName by remember { mutableStateOf(false) }
+    var hasEditedAddress by remember { mutableStateOf(false) }
+    var lastLookupPhone10 by remember { mutableStateOf("") }
+    var lastAppliedMatchSignature by remember { mutableStateOf("") }
+
+    val currentPhone10 = remember(phone) { SimPhoneDetector.last10Digits(phone) }
+    val isRegisteredProfileMatched = lookedUpProfile != null &&
+        currentPhone10.length == 10 &&
+        lookedUpProfile.phone10 == currentPhone10
+
+    LaunchedEffect(currentPhone10) {
+        if (currentPhone10.length == 10) {
+            if (lastLookupPhone10 != currentPhone10) {
+                if (lastLookupPhone10.isNotBlank()) {
+                    if (!hasEditedName) name = ""
+                    if (!hasEditedAddress) address = ""
+                    hasEditedName = false
+                    hasEditedAddress = false
+                    lastAppliedMatchSignature = ""
+                }
+                lastLookupPhone10 = currentPhone10
+                onPhoneChangedForLookup(currentPhone10)
+            }
+        } else if (lastLookupPhone10.isNotBlank()) {
+            lastLookupPhone10 = ""
+            lastAppliedMatchSignature = ""
+            onPhoneChangedForLookup("")
+        }
+    }
+
+    LaunchedEffect(lookedUpProfile, currentPhone10) {
+        val match = lookedUpProfile ?: return@LaunchedEffect
+        if (currentPhone10.length == 10 && match.phone10 == currentPhone10) {
+            val signature = "${match.phone10}|${match.name}|${match.address}"
+            if (signature != lastAppliedMatchSignature) {
+                if (!hasEditedName && match.name.isNotBlank()) {
+                    name = match.name
+                }
+                if (!hasEditedAddress && match.address.isNotBlank()) {
+                    address = match.address
+                }
+                lastAppliedMatchSignature = signature
+                formError = null
+            }
+        }
+    }
 
     fun applyDetectedSimChoices(options: List<DetectedSimOption>) {
         when {
@@ -334,15 +388,77 @@ fun LoginScreen(
                         Text(if (simVerified) "Change SIM Number" else "Select SIM Number")
                     }
 
+                    if (isLookingUpProfile && currentPhone10.length == 10) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = ApnoCobalt
+                            )
+                            Text(
+                                text = "Registered profile check ho raha hai...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ApnoCobalt
+                            )
+                        }
+                    } else if (isRegisteredProfileMatched) {
+                        Surface(
+                            color = StatusAvailableBg,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("login_autofill_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = "Profile Auto-Filled",
+                                    tint = StatusAvailable,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Registered account mila — Naam aur Pata auto-fill ho gaya hai. Aap chahein to neeche badal sakte hain.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StatusAvailable,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = name,
                         onValueChange = {
                             name = it
+                            hasEditedName = true
                             formError = null
                         },
                         label = { Text("Full Name (Aapka Naam)") },
                         placeholder = { Text("e.g. Ramesh Kumar") },
                         leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                        trailingIcon = {
+                            if (name.isNotBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        name = ""
+                                        hasEditedName = true
+                                        formError = null
+                                    }
+                                ) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Clear Name")
+                                }
+                            }
+                        },
+                        supportingText = if (isRegisteredProfileMatched) {
+                            { Text("Auto-filled hai — zarurat ho to naam badal sakte hain") }
+                        } else null,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         singleLine = true,
                         modifier = Modifier
@@ -354,11 +470,28 @@ fun LoginScreen(
                         value = address,
                         onValueChange = {
                             address = it
+                            hasEditedAddress = true
                             formError = null
                         },
                         label = { Text("Village / Ward Address (Pata)") },
                         placeholder = { Text("e.g. Ward 4, Near Main Chowk, Nokhra") },
                         leadingIcon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                        trailingIcon = {
+                            if (address.isNotBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        address = ""
+                                        hasEditedAddress = true
+                                        formError = null
+                                    }
+                                ) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Clear Address")
+                                }
+                            }
+                        },
+                        supportingText = if (isRegisteredProfileMatched) {
+                            { Text("Auto-filled hai — zarurat ho to pata badal sakte hain") }
+                        } else null,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         minLines = 2,
                         maxLines = 3,

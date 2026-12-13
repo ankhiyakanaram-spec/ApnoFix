@@ -133,6 +133,9 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
             initialName = uiState.session.name,
             initialPhone = uiState.session.phone,
             initialAddress = uiState.session.address,
+            lookedUpProfile = uiState.registeredProfileMatch,
+            isLookingUpProfile = uiState.isLookingUpProfile,
+            onPhoneChangedForLookup = viewModel::lookupRegisteredProfileForPhone,
             onLoginSubmit = { name, phone, address, simVerified ->
                 viewModel.loginCustomer(name, phone, address, simVerified)
             }
@@ -305,6 +308,7 @@ fun ApnoFixAppRoot(viewModel: ApnoFixViewModel = viewModel()) {
 
                             AppTab.HELP -> HelpScreen(
                                 session = uiState.session,
+                                onUpdateProfile = viewModel::updateCustomerProfile,
                                 onLogout = {
                                     viewModel.logoutCustomer()
                                     showOwnerDashboard = false

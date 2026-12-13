@@ -38,6 +38,12 @@ data class AdminVisitorStats(
     val isLiveFromServer: Boolean = false
 )
 
+data class RegisteredCustomerProfile(
+    val phone10: String,
+    val name: String,
+    val address: String
+)
+
 class ApnoFixRepository(
     private val appContext: Context,
     private val dao: ApnoFixDao,
@@ -276,6 +282,103 @@ class ApnoFixRepository(
                     )
                 }
             }
+        }
+    }
+
+    suspend fun updateCustomerProfile(name: String, address: String) {
+        val cleanName = name.trim()
+        val cleanAddress = address.trim()
+        prefs.updateCustomerProfile(cleanName, cleanAddress)
+        val session = prefs.sessionFlow.first()
+        if (session.phone.isBlank()) return
+        val deviceId = prefs.getOrCreateDeviceId()
+        HostingerApiService.create(session.hostingerUrl)?.let { api ->
+            runCatching {
+                api.loginCustomer(
+                    mapOf(
+                        "phone" to session.phone,
+                        "name" to cleanName,
+                        "address" to cleanAddress,
+                        "sim_verified" to if (session.simVerified) 1 else 0,
+                        "visitor_id" to deviceId
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun lookupRegisteredCustomerProfile(phone: String): RegisteredCustomerProfile? {
+        val phone10 = SimPhoneDetector.last10Digits(phone)
+        if (phone10.length != 10) return null
+
+        val localCached = prefs.getSavedProfileByPhone(phone10)
+        val localBookingMatch = dao.getAllBookingsSync()
+            .filter { SimPhoneDetector.isSamePhone(it.customerPhone, phone10) }
+            .maxByOrNull { it.id }
+            ?.let { it.customerName.trim() to it.customerAddress.trim() }
+        val localSalonBookingMatch = dao.getAllSalonBookingsSync()
+            .filter { SimPhoneDetector.isSamePhone(it.customerPhone, phone10) }
+            .maxByOrNull { it.id }
+            ?.let { it.customerName.trim() to it.customerAddress.trim() }
+
+        val localBest = listOfNotNull(localCached, localBookingMatch, localSalonBookingMatch)
+            .firstOrNull { it.first.isNotBlank() || it.second.isNotBlank() }
+
+        val session = prefs.sessionFlow.first()
+        val api = HostingerApiService.create(session.hostingerUrl)
+        if (api != null) {
+            val deviceId = prefs.getOrCreateDeviceId()
+            val normalizedPhone = SimPhoneDetector.normalizeIndianPhone(phone10)
+            val remoteMatch = runCatching {
+                val res = api.bootstrap(
+                    phone = normalizedPhone,
+                    visitorId = deviceId,
+                    isVisit = 0
+                )
+                if (!res.ok) return@runCatching null
+
+                val fromCustomer = res.customer?.let {
+                    it.name.trim() to it.address.trim()
+                }?.takeIf { it.first.isNotBlank() || it.second.isNotBlank() }
+
+                val fromBooking = res.bookings
+                    .filter { SimPhoneDetector.isSamePhone(it.customerPhone, phone10) }
+                    .maxByOrNull { it.id }
+                    ?.let { it.customerName.trim() to it.customerAddress.trim() }
+                    ?.takeIf { it.first.isNotBlank() || it.second.isNotBlank() }
+
+                val fromSalonBooking = res.salonBookings
+                    .filter { SimPhoneDetector.isSamePhone(it.customerPhone, phone10) }
+                    .maxByOrNull { it.id }
+                    ?.let { it.customerName.trim() to it.customerAddress.trim() }
+                    ?.takeIf { it.first.isNotBlank() || it.second.isNotBlank() }
+
+                val fromWorkersFallback = res.salonWorkers
+                    .firstOrNull { it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(it.phone, phone10) }
+                    ?.let { it.barberName.trim() to it.villageArea.trim() }
+                    ?: res.workers
+                        .firstOrNull { it.phone.isNotBlank() && SimPhoneDetector.isSamePhone(it.phone, phone10) }
+                        ?.let { it.name.trim() to it.villageArea.trim() }
+
+                fromCustomer ?: fromBooking ?: fromSalonBooking ?: localBest ?: fromWorkersFallback
+            }.getOrNull()
+
+            if (remoteMatch != null && (remoteMatch.first.isNotBlank() || remoteMatch.second.isNotBlank())) {
+                prefs.cacheSavedProfile(phone10, remoteMatch.first, remoteMatch.second)
+                return RegisteredCustomerProfile(
+                    phone10 = phone10,
+                    name = remoteMatch.first,
+                    address = remoteMatch.second
+                )
+            }
+        }
+
+        return localBest?.let {
+            RegisteredCustomerProfile(
+                phone10 = phone10,
+                name = it.first,
+                address = it.second
+            )
         }
     }
 

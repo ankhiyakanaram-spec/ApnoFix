@@ -117,8 +117,16 @@ data class RemoteSalonBookingDto(
     val status: String = "PENDING"
 )
 
+data class RemoteCustomerDto(
+    val phone: String = "",
+    val name: String = "",
+    val address: String = "",
+    @Json(name = "sim_verified") val simVerified: Int = 1
+)
+
 data class BootstrapResponse(
     val ok: Boolean = false,
+    val customer: RemoteCustomerDto? = null,
     val workers: List<RemoteWorkerDto> = emptyList(),
     val reviews: List<RemoteReviewDto> = emptyList(),
     val offer: RemoteOfferDto? = null,
