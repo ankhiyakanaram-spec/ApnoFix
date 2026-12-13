@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,6 +45,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,8 +63,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.sim.DetectedSimOption
 import com.example.sim.SimPhoneDetector
 import com.example.ui.theme.ApnoCobalt
 import com.example.ui.theme.ApnoCobaltDark
@@ -84,8 +88,61 @@ fun LoginScreen(
     var phone by remember { mutableStateOf(initialPhone) }
     var address by remember { mutableStateOf(initialAddress) }
     var simVerified by remember { mutableStateOf(initialPhone.isNotBlank()) }
+    var allowManualEntry by remember { mutableStateOf(false) }
+    var detectedSimChoices by remember { mutableStateOf<List<DetectedSimOption>>(emptyList()) }
     var simStatusMessage by remember { mutableStateOf("Tap 'Select SIM Number' to auto-fetch your mobile number") }
     var formError by remember { mutableStateOf<String?>(null) }
+
+    fun applyDetectedSimChoices(options: List<DetectedSimOption>) {
+        when {
+            options.size == 1 -> {
+                val chosen = options.first()
+                phone = chosen.formattedPhone
+                simVerified = true
+                allowManualEntry = false
+                simStatusMessage = "Mobile number detected from ${chosen.slotLabel}"
+                formError = null
+            }
+            options.size > 1 -> {
+                detectedSimChoices = options
+                simStatusMessage = "Multiple SIM numbers found — please select your SIM."
+                formError = null
+            }
+            else -> {
+                allowManualEntry = true
+                simVerified = false
+                phone = SimPhoneDetector.last10Digits(phone)
+                simStatusMessage = "Is SIM me number saved nahi hai — apna 10-digit mobile number type karein."
+            }
+        }
+    }
+
+    val simPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        if (SimPhoneDetector.hasSimReadPermission(context)) {
+            applyDetectedSimChoices(SimPhoneDetector.readDeviceSimNumbers(context))
+        } else {
+            allowManualEntry = true
+            simVerified = false
+            phone = SimPhoneDetector.last10Digits(phone)
+            simStatusMessage = "SIM permission denied — neeche apna 10-digit mobile number manually type karein."
+        }
+    }
+
+    fun tryNativeSimFallback(promptPermission: Boolean) {
+        if (SimPhoneDetector.hasSimReadPermission(context)) {
+            applyDetectedSimChoices(SimPhoneDetector.readDeviceSimNumbers(context))
+        } else if (promptPermission) {
+            simStatusMessage = "Checking device SIM (Steps 2 & 3)..."
+            simPermissionLauncher.launch(SimPhoneDetector.requiredSimReadPermissions())
+        } else {
+            allowManualEntry = false
+            simStatusMessage = "Tap 'Select SIM Number' to detect your mobile number."
+        }
+    }
+
+    var shouldPromptPermissionOnHintCancel by remember { mutableStateOf(false) }
 
     val phoneHintLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -97,6 +154,7 @@ fun LoginScreen(
                 if (clean.isNotBlank()) {
                     phone = clean
                     simVerified = true
+                    allowManualEntry = false
                     simStatusMessage = "Mobile number verified from device SIM"
                     formError = null
                     return@rememberLauncherForActivityResult
@@ -104,32 +162,29 @@ fun LoginScreen(
             } catch (_: Exception) {
             }
         }
-        simStatusMessage = "Please select your device SIM number below."
+        tryNativeSimFallback(promptPermission = shouldPromptPermissionOnHintCancel)
     }
 
-    fun triggerSimAutoFetch() {
+    fun triggerSimAutoFetch(promptPermissionIfNeeded: Boolean = true) {
+        allowManualEntry = false
         if (activity != null) {
+            shouldPromptPermissionOnHintCancel = promptPermissionIfNeeded
             simStatusMessage = "Opening SIM phone number selector..."
             SimPhoneDetector.requestGooglePhoneNumberHint(
                 activity = activity,
                 onIntentReady = { request -> phoneHintLauncher.launch(request) },
                 onUnavailable = {
-                    simStatusMessage = "Google SIM selector unavailable on this device."
+                    tryNativeSimFallback(promptPermission = promptPermissionIfNeeded)
                 }
             )
+        } else if (promptPermissionIfNeeded) {
+            tryNativeSimFallback(promptPermission = true)
         }
     }
 
     LaunchedEffect(Unit) {
         if (phone.isBlank() && activity != null) {
-            simStatusMessage = "Opening SIM phone number selector..."
-            SimPhoneDetector.requestGooglePhoneNumberHint(
-                activity = activity,
-                onIntentReady = { phoneHintLauncher.launch(it) },
-                onUnavailable = {
-                    simStatusMessage = "Tap 'Select SIM Number' to auto-fetch your mobile number."
-                }
-            )
+            triggerSimAutoFetch(promptPermissionIfNeeded = false)
         }
     }
 
@@ -224,10 +279,21 @@ fun LoginScreen(
                     Box(modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = phone,
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("Mobile Number (SIM Only)") },
-                            placeholder = { Text("Tap to select SIM number") },
+                            onValueChange = { raw ->
+                                if (allowManualEntry) {
+                                    val digitsOnly = raw.filter { it.isDigit() }
+                                    phone = if (digitsOnly.length > 10) digitsOnly.takeLast(10) else digitsOnly
+                                    simVerified = false
+                                    formError = null
+                                }
+                            },
+                            readOnly = !allowManualEntry,
+                            label = {
+                                Text(if (allowManualEntry) "10-Digit Mobile Number" else "Mobile Number (SIM Auto-Detect)")
+                            },
+                            placeholder = {
+                                Text(if (allowManualEntry) "e.g. 9829112233" else "Tap to select SIM number")
+                            },
                             leadingIcon = {
                                 Icon(Icons.Filled.PhoneAndroid, contentDescription = null)
                             },
@@ -240,20 +306,23 @@ fun LoginScreen(
                                     )
                                 }
                             },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("login_phone_input")
                         )
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .clickable { triggerSimAutoFetch() }
-                        )
+                        if (!allowManualEntry) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .clickable { triggerSimAutoFetch(promptPermissionIfNeeded = true) }
+                            )
+                        }
                     }
 
                     OutlinedButton(
-                        onClick = { triggerSimAutoFetch() },
+                        onClick = { triggerSimAutoFetch(promptPermissionIfNeeded = true) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -309,11 +378,13 @@ fun LoginScreen(
 
                     Button(
                         onClick = {
-                            val digits = phone.filter { it.isDigit() }
+                            val digits = SimPhoneDetector.last10Digits(phone)
                             when {
-                                digits.length < 10 -> {
-                                    formError = "Please select your SIM mobile number first."
-                                    triggerSimAutoFetch()
+                                digits.length != 10 -> {
+                                    formError = "Please enter or select a valid 10-digit mobile number."
+                                    if (!allowManualEntry) {
+                                        triggerSimAutoFetch(promptPermissionIfNeeded = true)
+                                    }
                                 }
                                 name.trim().length < 2 -> formError = "Please enter your full name."
                                 address.trim().length < 4 -> formError = "Please enter your village / ward address."
@@ -349,5 +420,43 @@ fun LoginScreen(
             )
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+
+    if (detectedSimChoices.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { detectedSimChoices = emptyList() },
+            title = { Text("Select Your SIM Number") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    detectedSimChoices.forEach { simOption ->
+                        OutlinedButton(
+                            onClick = {
+                                phone = simOption.formattedPhone
+                                simVerified = true
+                                allowManualEntry = false
+                                simStatusMessage = "Mobile number detected from ${simOption.slotLabel}"
+                                formError = null
+                                detectedSimChoices = emptyList()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.Start
+                            ) {
+                                Text(simOption.slotLabel, style = MaterialTheme.typography.labelSmall)
+                                Text(simOption.formattedPhone, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { detectedSimChoices = emptyList() }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
